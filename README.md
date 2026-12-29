@@ -74,3 +74,7 @@ It removes the installed packages and your settings. It asks separately before d
 ## More
 
 [docs/reference.md](docs/reference.md) lists the pages, the API, every setting and how to run the tests.
+
+## License
+
+[MIT](LICENSE)
