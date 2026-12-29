@@ -1,0 +1,19 @@
+"""System-stats primitives (S7 core layer): /proc/meminfo text parsing
+and the sysfs DRM device root - shared by services.machine,
+placement and runner.telemetry without either package importing
+the other."""
+
+from __future__ import annotations
+
+DRM_ROOT = "/sys/class/drm"
+
+
+def parse_meminfo(text: str) -> dict[str, int]:
+    """Parse /proc/meminfo text -> {key: value in kB} for numeric lines."""
+    out: dict[str, int] = {}
+    for line in text.splitlines():
+        key, _, rest = line.partition(":")
+        fields = rest.split()
+        if fields and fields[0].isdigit():
+            out[key.strip()] = int(fields[0])
+    return out

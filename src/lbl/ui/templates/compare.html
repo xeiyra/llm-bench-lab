@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Compare — llm-bench-lab{% endblock %}
+{% block content %}
+<h1>Compare trials</h1>
+{% if not trials %}
+  <p>Pass trial ids: <code>/ui/compare?trial_ids=1,2,3</code> (max 20).</p>
+{% else %}
+  <p>status: {% for t in trials %}<a href="/ui/trials/{{ t.trial.id }}">trial {{ t.trial.id }}</a> ({{ t.trial.status }}){% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {% if matrix %}
+  <table>
+    <thead>
+      <tr><th>metric</th>{% for t in trials %}<th>trial {{ t.trial.id }}</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+    {% for metric, values in matrix | dictsort %}
+      <tr>
+        <td>{{ metric }}</td>
+        {% for t in trials %}
+          {% set key = t.trial.id ~ "" %}
+          <td>{% if values[key] is not none %}{{ values[key] | round(2) }}{% else %}—{% endif %}</td>
+        {% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>none of these trials have measurements yet.</p>
+  {% endif %}
+{% endif %}
+{% endblock %}

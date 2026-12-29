@@ -1,0 +1,24 @@
+{
+  "name": "placement-sweep",
+  "description": "For MoE models: n_cpu_moe x moe_cache_mib, 6 x 5 = 30 configs, run on llama-server with one slot. Needs a llama.cpp build that knows --moe-cache-mib. Set n_cpu_moe to fit your model's layer count. Configs over budget are filtered out at queue time.",
+  "space": {
+    "n_gpu_layers": {"type": "fixed", "value": "all"},
+    "n_ctx": {"type": "fixed", "value": 40960},
+    "type_k": {"type": "fixed", "value": "q8_0"},
+    "type_v": {"type": "fixed", "value": "q8_0"},
+    "flash_attn": {"type": "fixed", "value": "on"},
+    "n_batch": {"type": "fixed", "value": 4096},
+    "n_ubatch": {"type": "fixed", "value": 2048},
+    "parallel": {"type": "fixed", "value": 1},
+    "jinja": {"type": "fixed", "value": true},
+    "n_cpu_moe": {"type": "choice", "values": [0, 8, 16, 24, 32, 40]},
+    "moe_cache_mib": {"type": "int_range", "lo": 0, "hi": 4096, "step": 1024}
+  },
+  "strategy": {"type": "grid"},
+  "modules": ["server_latency"],
+  "objectives": [{"metric": "tg_tps", "direction": "maximize"}],
+  "constraints": [
+    {"metric": "vram_peak_mb", "comparator": "<=", "source": "vram_budget_mb"},
+    {"metric": "ram_min_available_mb", "comparator": ">=", "source": "ram_free_floor_mb"}
+  ]
+}

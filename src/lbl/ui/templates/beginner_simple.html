@@ -1,0 +1,148 @@
+{% extends "beginner_base.html" %}
+{% set outcome = view.outcome %}
+{% set title = outcome.title if outcome else ("Measuring" if view.watch else "Measurement " ~ view.status_label) %}
+{% block title %}{{ title }} — llm-bench-lab{% endblock %}
+{% block content %}
+<p><a href="/">← Home</a></p>
+<h1>{{ title }}</h1>
+<p>{{ view.experiment.name }} · {{ view.status_label }}</p>
+
+{% if view.note %}<p class="status-note">{{ view.note }}</p>{% endif %}
+{% if outcome %}<p>{{ outcome.message }}</p>{% endif %}
+{% if view.excerpt %}
+<p>What the program reported:</p>
+<pre>{{ view.excerpt }}</pre>
+{% endif %}
+
+{% if view.progress %}
+  <p>Step {{ view.progress.step }} of {{ view.progress.steps }}: {{ view.progress.doing }}.</p>
+  <p>{{ view.progress.done }} measurements done, at most {{ view.progress.most }}.
+    {% if view.watch %}At most about {{ view.progress.left }} left. This page updates by itself.{% endif %}</p>
+  {% if view.best %}
+  <h2>Fastest so far</h2>
+  <div class="table-wrap"><table>
+    <tbody>
+      <tr><th>Time per step</th><td>{{ view.best.step_s }}</td></tr>
+      <tr><th>Answer speed</th><td>{{ view.best.tg_tps }}</td></tr>
+      <tr><th>Prompt speed</th><td>{{ view.best.pp_tps }}</td></tr>
+    </tbody>
+  </table></div>
+  {% endif %}
+{% endif %}
+
+{% if view.can_retry or view.can_start %}
+<p>
+  <button type="button" onclick="resumeMeasuring('{{ 'start' if view.can_start else 'resume' }}')">{{ "Start measuring" if view.can_start else "Try again" }}</button>
+  <span id="retry-note"></span>
+</p>
+<script>
+  async function resumeMeasuring(action) {
+    const note = document.getElementById("retry-note");
+    try {
+      const response = await fetch("/api/experiments/{{ view.experiment.id }}/" + action, { method: "POST" });
+      if (!response.ok) throw new Error(response.statusText);
+      location.reload();
+    } catch (e) {
+      note.textContent = "That did not work: " + e.message;
+    }
+  }
+</script>
+{% endif %}
+
+{% if outcome %}
+  {% if outcome.titles %}
+  <div class="table-wrap"><table>
+    <thead>
+      <tr><th></th>{% for name in outcome.titles %}<th>{{ name }}</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+      {% for key, label in [("step_s", "Time per step"), ("tg_tps", "Answer speed"), ("pp_tps", "Prompt speed"), ("free_vram", "Free graphics memory (VRAM)"), ("free_ram", "Free memory (RAM)")] %}
+      <tr><th>{{ label }}</th>{% for speed in outcome.speeds %}<td>{{ speed[key] }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="hint">A step is one turn of a coding assistant: it reads about 3,500 tokens of new text and writes about 1,900 (a token is about three quarters of a word). Prompt speed is how fast the model reads, answer speed how fast it writes.</p>
+  {% endif %}
+
+  <h2>What to do next</h2>
+  <p>{{ outcome.next }}</p>
+
+  {% if view.paste %}
+    {% if outcome.kind == "keep" %}<details><summary>Show the entry and command you run now</summary>{% endif %}
+    {% if view.paste.note %}<p class="warning">{{ view.paste.note }}</p>{% endif %}
+    {% if view.paste.entry %}
+    <h2>Entry for llama-swap</h2>
+    <p>It goes under <code>models:</code> in <code>{{ view.paste.path }}</code>. This app never changes that file. Shared values (macros) are written out in full.</p>
+    <pre id="entry-text">{{ view.paste.entry }}</pre>
+    <p><button type="button" onclick="copyText('entry-text', 'entry-note')">Copy entry</button> <span id="entry-note"></span></p>
+    {% endif %}
+    {% if view.paste.command %}
+    <h2>Command</h2>
+    <p>This starts the model by itself with llama-server (llama.cpp's program that serves a model), at port 8080.</p>
+    <pre id="command-text">{{ view.paste.command }}</pre>
+    <p><button type="button" onclick="copyText('command-text', 'command-note')">Copy command</button> <span id="command-note"></span></p>
+    {% endif %}
+    {% if outcome.kind == "keep" %}</details>{% endif %}
+    <script>
+      async function copyText(sourceId, noteId) {
+        const source = document.getElementById(sourceId);
+        const note = document.getElementById(noteId);
+        try {
+          await navigator.clipboard.writeText(source.textContent);
+          note.textContent = "Copied!";
+        } catch (e) {
+          // No clipboard here (for example over plain http): select it instead.
+          const range = document.createRange();
+          range.selectNodeContents(source);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          note.textContent = "Selected. Use your device's copy.";
+        }
+      }
+    </script>
+  {% endif %}
+
+  {% if outcome.settings %}
+  <details>
+    <summary>All settings, side by side</summary>
+    {% if outcome.settings | selectattr("label", "in", ["Expert layers kept in normal memory", "Expert cache on the graphics card (MiB)"]) | list %}
+    <p class="hint">Experts are parts of a large model; only a few are used at a time.</p>
+    {% endif %}
+    <div class="table-wrap"><table>
+      <thead>
+        <tr><th>Setting</th>{% for name in outcome.titles %}<th>{{ name }}</th>{% endfor %}</tr>
+      </thead>
+      <tbody>
+        {% for row in outcome.settings %}
+        <tr{% if row.changed %} class="changed"{% endif %}><th>{{ row.label }}</th>{% for value in row["values"] %}<td>{{ value }}</td>{% endfor %}</tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </details>
+  {% endif %}
+{% endif %}
+
+{% if not view.watch %}
+<p><a href="{{ view.again }}">Measure again</a></p>
+{% endif %}
+<p><a href="/ui/experiments/{{ view.experiment.id }}">Full details (advanced view)</a></p>
+
+{% if view.watch %}
+<script>
+  // Reload when a measurement starts or ends, or when the result arrives.
+  const EXPECTED = "{{ view.experiment.status }}:{{ view.watch_statuses | join(',') }}";
+  async function watch() {
+    try {
+      const [experiment, trials] = await Promise.all([
+        fetch("/api/experiments/{{ view.experiment.id }}").then(r => r.json()),
+        fetch("/api/trials?experiment_id={{ view.experiment.id }}").then(r => r.json()),
+      ]);
+      const current = experiment.experiment.status + ":" + trials.trials.map(t => t.status).sort().join(",");
+      if (current !== EXPECTED) location.reload();
+    } catch (e) { /* try again on the next tick */ }
+  }
+  setInterval(watch, 5000);
+</script>
+{% endif %}
+{% endblock %}

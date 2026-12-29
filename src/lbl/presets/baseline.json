@@ -1,0 +1,22 @@
+{
+  "name": "baseline",
+  "description": "One plain fixed config to compare others against: every layer on the graphics card, flash attention on, q8_0 cache. Lower n_ctx if it does not fit.",
+  "space": {
+    "n_gpu_layers": {"type": "fixed", "value": "all"},
+    "n_ctx": {"type": "fixed", "value": 40960},
+    "type_k": {"type": "fixed", "value": "q8_0"},
+    "type_v": {"type": "fixed", "value": "q8_0"},
+    "flash_attn": {"type": "fixed", "value": "on"},
+    "n_batch": {"type": "fixed", "value": 2048},
+    "n_ubatch": {"type": "fixed", "value": 512},
+    "jinja": {"type": "fixed", "value": true},
+    "parallel": {"type": "fixed", "value": 1}
+  },
+  "strategy": {"type": "grid"},
+  "modules": ["throughput"],
+  "objectives": [{"metric": "tg_tps", "direction": "maximize"}],
+  "constraints": [
+    {"metric": "vram_peak_mb", "comparator": "<=", "source": "vram_budget_mb"},
+    {"metric": "ram_min_available_mb", "comparator": ">=", "source": "ram_free_floor_mb"}
+  ]
+}

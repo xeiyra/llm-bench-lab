@@ -1,0 +1,349 @@
+{% extends "base.html" %}
+{% block title %}Builder — llm-bench-lab{% endblock %}
+{% block content %}
+<h1>Experiment builder</h1>
+
+<form id="builder" onsubmit="return false;">
+  <p>
+    name: <input type="text" id="exp-name" value="new experiment">
+    preset: <select id="preset-select" onchange="applyPreset()">
+      <option value="">(none)</option>
+      {% for preset in presets %}
+      <option value="{{ preset.name }}">{{ preset.name }}</option>
+      {% endfor %}
+    </select>
+  </p>
+
+  <p>
+    model: <select id="model-select">
+      {% for model in models %}
+      <option value="{{ model.id }}">{{ model.path }}</option>
+      {% else %}<option value="">(no models — scan first)</option>{% endfor %}
+    </select>
+    build: <select id="build-select" onchange="fillDevices()">
+      {% for build in builds %}
+      <option value="{{ build.id }}" data-devices='{{ build.devices | tojson }}'>{{ build.label }}</option>
+      {% else %}<option value="">(no builds)</option>{% endfor %}
+    </select>
+    device: <select id="device-select"></select>
+  </p>
+
+  <h2>Parameter space</h2>
+  <p>One row per swept parameter. Values parse as JSON when possible.</p>
+  <table id="space-rows">
+    <thead>
+      <tr><th>param</th><th>type</th><th>value / values / lo hi step</th><th></th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <button type="button" onclick="addSpaceRow()">Add parameter</button>
+
+  <h2>Modules / strategy</h2>
+  <p>
+    modules:
+    <label><input type="checkbox" id="mod-throughput" checked> throughput</label>
+    <label><input type="checkbox" id="mod-server-latency"> server_latency</label>
+    <label><input type="checkbox" id="mod-concurrency"> concurrency</label>
+    &nbsp; repetitions: <input type="number" id="repetitions" value="1" min="1">
+    &nbsp; <label><input type="checkbox" id="allow-igpu"> allow iGPU</label>
+  </p>
+  <p>
+    read tokens: <select id="prompt-tokens">
+      <option value="1024">1k</option>
+      <option value="2048">2k</option>
+      <option value="4096" selected>4k</option>
+      <option value="8192">8k</option>
+      <option value="16384">16k</option>
+      <option value="32768">32k</option>
+    </select>
+    &nbsp;generate tokens: <input type="number" id="gen-tokens" value="512" min="1" step="1">
+    &nbsp;bench prompt length (-p) and generation length (-n) for every trial
+  </p>
+  <p>
+    strategy: <select id="strategy-type" onchange="strategyFields()">
+      <option value="grid">grid</option>
+      <option value="random">random</option>
+      <option value="bayesian">bayesian</option>
+    </select>
+    <span id="count-fields" hidden>
+      count: <input type="number" id="count-input" value="8" min="1">
+      seed: <input type="text" id="seed-input" value="">
+    </span>
+  </p>
+  <p>
+    min vram use: <input type="number" id="min-vram-input" min="0" step="1" placeholder="off"> MiB
+    &nbsp;skip configs whose estimated VRAM peak is below this (placement_floor rule)
+  </p>
+
+  <h2>Objectives / constraints (JSON, used by the Bayesian search)</h2>
+  <p>objectives: <input type="text" id="objectives" size="60"
+     value='[{"metric": "tg_tps", "direction": "maximize"}]'></p>
+  <p>constraints: <input type="text" id="constraints" size="60" value=""></p>
+
+  <p>
+    <button type="button" id="review-btn" onclick="review()">Review (estimate)</button>
+    <span id="review-note" hidden>bayesian: no upfront estimate — the study is asked one trial at a time</span>
+    <button type="button" onclick="create()">Create</button>
+  </p>
+</form>
+
+<h2>Review</h2>
+<p id="review-summary">—</p>
+<div id="review-result"></div>
+
+<script>
+function $(id) { return document.getElementById(id); }
+
+{% if prepopulate %}
+const prefillData = {{ prepopulate | tojson }};
+{% else %}
+const prefillData = null;
+{% endif %}
+
+function fillDevices() {
+  const option = $("build-select").selectedOptions[0];
+  const devices = option ? (JSON.parse(option.dataset.devices || "[]")) : [];
+  $("device-select").innerHTML = devices
+    .map(d => `<option value="${d.device}">${d.device}${d.is_igpu ? " (iGPU)" : ""}</option>`)
+    .join("");
+}
+
+function addSpaceRow(name, type, third) {
+  const row = document.createElement("tr");
+  row.innerHTML =
+    `<td><input type="text" class="sp-name" value="${name || ""}" placeholder="n_cpu_moe"></td>` +
+    `<td><select class="sp-type" onchange="hintType(this)">` +
+      ["fixed","choice","int_range","log_int_range","float_range"]
+        .map(t => `<option value="${t}"${t === (type || "fixed") ? " selected" : ""}>${t}</option>`).join("") +
+    `</select></td>` +
+    `<td><input type="text" class="sp-val" value="${third || ""}" placeholder="value | a,b,c | lo hi step"></td>` +
+    `<td><button type="button" onclick="this.closest('tr').remove()">×</button></td>`;
+  document.querySelector("#space-rows tbody").appendChild(row);
+}
+
+function hintType(select) {
+  const input = select.closest("tr").querySelector(".sp-val");
+  input.placeholder = {
+    fixed: "value", choice: "a,b,c", int_range: "lo hi step",
+    log_int_range: "lo hi factor", float_range: "lo hi step",
+  }[select.value] || "";
+}
+
+function parseScalar(text) {
+  try { return JSON.parse(text); } catch (e) { return text; }
+}
+
+function rangeThird(spec) {
+  return `${spec.lo} ${spec.hi} ${spec.type === "log_int_range" ? spec.factor : spec.step}`;
+}
+
+function collectSpace() {
+  const space = {};
+  for (const row of document.querySelectorAll("#space-rows tbody tr")) {
+    const name = row.querySelector(".sp-name").value.trim();
+    const type = row.querySelector(".sp-type").value;
+    const raw = row.querySelector(".sp-val").value.trim();
+    if (!name) continue;
+    if (type === "fixed") space[name] = { type, value: parseScalar(raw) };
+    else if (type === "choice") {
+      space[name] = { type, values: raw.split(",").map(v => parseScalar(v.trim())) };
+    } else {
+      const parts = raw.split(/\s+/).map(parseScalar);
+      space[name] = type === "log_int_range"
+        ? { type, lo: parts[0], hi: parts[1], factor: parts[2] }
+        : { type, lo: parts[0], hi: parts[1], step: parts[2] };
+    }
+  }
+  return space;
+}
+
+function collectBody() {
+  const modules = [];
+  if ($("mod-throughput").checked) modules.push("throughput");
+  if ($("mod-server-latency").checked) modules.push("server_latency");
+  if ($("mod-concurrency").checked) modules.push("concurrency");
+  const strategy = { type: $("strategy-type").value };
+  if (strategy.type === "random" || strategy.type === "bayesian") {
+    strategy.count = parseInt($("count-input").value, 10);
+    if ($("seed-input").value.trim() !== "") strategy.seed = parseScalar($("seed-input").value);
+  }
+  const floor = $("min-vram-input").value.trim();
+  if (floor !== "") {
+    strategy.validity = { rule_set: "{{ rule_set_version }}",
+                         rules: { placement_floor: { min_vram_mb: parseInt(floor, 10) } } };
+  }
+  const modelId = $("model-select").value;
+  const buildId = $("build-select").value;
+  return {
+    name: $("exp-name").value,
+    model_ids: modelId ? [parseInt(modelId, 10)] : [],
+    build_id: buildId ? parseInt(buildId, 10) : null,
+    devices: $("device-select").value ? [$("device-select").value] : [],
+    space: collectSpace(),
+    strategy,
+    modules: modules.length ? modules : ["throughput"],
+    repetitions: parseInt($("repetitions").value, 10) || 1,
+    n_prompt: parseInt($("prompt-tokens").value, 10),
+    n_gen: parseInt($("gen-tokens").value, 10),
+    allow_igpu: $("allow-igpu").checked,
+    objectives: $("objectives").value.trim() ? JSON.parse($("objectives").value) : [],
+    constraints: $("constraints").value.trim() ? JSON.parse($("constraints").value) : [],
+  };
+}
+
+function strategyFields() {
+  const kind = $("strategy-type").value;
+  $("count-fields").hidden = !(kind === "random" || kind === "bayesian");
+  $("review-btn").disabled = kind === "bayesian";
+  $("review-note").hidden = kind !== "bayesian";
+}
+
+function applyPreset() {
+  const name = $("preset-select").value;
+  if (!name) return;
+  fetch("/api/presets").then(r => r.json()).then(data => {
+    const preset = (data.presets || []).find(p => p.name === name);
+    if (!preset) return;
+    $("space-rows").querySelector("tbody").innerHTML = "";
+    for (const [param, spec] of Object.entries(preset.space || {})) {
+      let third = "";
+      if (spec.type === "fixed") third = JSON.stringify(spec.value);
+      else if (spec.type === "choice") third = spec.values.map(v => JSON.stringify(v)).join(",");
+      else third = rangeThird(spec);
+      addSpaceRow(param, spec.type, third.replace(/"/g, "&quot;"));
+    }
+    if (preset.modules) {
+      $("mod-throughput").checked = preset.modules.includes("throughput");
+      $("mod-server-latency").checked = preset.modules.includes("server_latency");
+      $("mod-concurrency").checked = preset.modules.includes("concurrency");
+    }
+  });
+}
+
+function prefill(experiment) {
+  $("exp-name").value = experiment.name || "new experiment";
+  const modelSel = $("model-select");
+  const firstModel = (experiment.model_ids || [])[0];
+  if (firstModel !== undefined
+      && modelSel.querySelector(`option[value="${firstModel}"]`)) {
+    modelSel.value = String(firstModel);
+  }
+  const buildSel = $("build-select");
+  if (experiment.build_id !== null && experiment.build_id !== undefined
+      && buildSel.querySelector(`option[value="${experiment.build_id}"]`)) {
+    buildSel.value = String(experiment.build_id);
+    fillDevices();
+  }
+  const device = (experiment.devices || [])[0];
+  if (device && $("device-select").querySelector(`option[value="${device}"]`)) {
+    $("device-select").value = device;
+  }
+  $("space-rows").querySelector("tbody").innerHTML = "";
+  for (const [param, spec] of Object.entries(experiment.space || {})) {
+    let third = "";
+    if (spec.type === "fixed") third = JSON.stringify(spec.value);
+    else if (spec.type === "choice") third = spec.values.map(v => JSON.stringify(v)).join(",");
+    else third = rangeThird(spec);
+    addSpaceRow(param, spec.type, third.replace(/"/g, "&quot;"));
+  }
+  const modules = experiment.modules || ["throughput"];
+  $("mod-throughput").checked = modules.includes("throughput");
+  $("mod-server-latency").checked = modules.includes("server_latency");
+  $("mod-concurrency").checked = modules.includes("concurrency");
+  $("repetitions").value = experiment.repetitions || 1;
+  const promptSel = $("prompt-tokens");
+  if (experiment.n_prompt !== null && experiment.n_prompt !== undefined) {
+    if (!promptSel.querySelector(`option[value="${experiment.n_prompt}"]`)) {
+      const option = document.createElement("option");
+      option.value = String(experiment.n_prompt);
+      option.textContent = String(experiment.n_prompt);
+      promptSel.appendChild(option);
+    }
+    promptSel.value = String(experiment.n_prompt);
+  }
+  if (experiment.n_gen !== null && experiment.n_gen !== undefined) {
+    $("gen-tokens").value = experiment.n_gen;
+  }
+  $("allow-igpu").checked = !!experiment.allow_igpu;
+  const strategy = experiment.strategy || {};
+  $("strategy-type").value = strategy.type || "grid";
+  if (strategy.type === "random" || strategy.type === "bayesian") {
+    $("count-input").value = strategy.count || 8;
+    if (strategy.seed !== null && strategy.seed !== undefined) {
+      $("seed-input").value = String(strategy.seed);
+    }
+  }
+  const floorRule = ((strategy.validity || {}).rules || {}).placement_floor || {};
+  $("min-vram-input").value = floorRule.min_vram_mb !== undefined ? floorRule.min_vram_mb : "";
+  strategyFields();
+  $("objectives").value = (experiment.objectives || []).length
+    ? JSON.stringify(experiment.objectives) : "";
+  $("constraints").value = (experiment.constraints || []).length
+    ? JSON.stringify(experiment.constraints) : "";
+}
+
+function renderReview(review) {
+  $("review-summary").textContent =
+    `expanded ${review.expanded} configs — valid ${review.valid}, invalid ${review.invalid}, ` +
+    `time estimate ~${review.time_estimate_s}s (heuristic, not a promise)`;
+  const rows = (review.rows || []).map(row => {
+    const violations = (row.violations || [])
+      .map(v => `<div>${v.excerpt}</div>`).join("");
+    const placement = row.placement
+      ? `vram ${row.placement.vram_peak_mb} MiB / ram ${row.placement.ram_peak_mb} MiB`
+      : "—";
+    return `<tr>
+      <td>${row.valid ? "✓" : "✗"}</td>
+      <td><code>${JSON.stringify(row.config)}</code></td>
+      <td>${placement}</td>
+      <td>${violations}</td>
+    </tr>`;
+  }).join("");
+  $("review-result").innerHTML = `<table><thead>
+    <tr><th>valid</th><th>config</th><th>placement estimate</th><th>violations</th></tr>
+    </thead><tbody>${rows}</tbody></table>`;
+}
+
+async function review() {
+  const response = await fetch("/api/experiments/estimate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(collectBody()),
+  });
+  if (!response.ok) {
+    $("review-summary").textContent = "review failed: " + (await response.text());
+    return;
+  }
+  renderReview(await response.json());
+}
+
+// Create-only: starting stays explicit —
+// the user starts the experiment from the dashboard, where Start lives.
+async function create() {
+  const body = collectBody();
+  const created = await fetch("/api/experiments", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!created.ok) {
+    $("review-summary").textContent = "create failed: " + (await created.text());
+    return;
+  }
+  const payload = await created.json();
+  const experiment = payload.experiment || {};
+  if (!experiment.id) {
+    $("review-summary").textContent = "create failed: no experiment id in response";
+    return;
+  }
+  location.href = "/ui/";
+}
+
+fillDevices();
+if (prefillData) {
+  prefill(prefillData);
+} else {
+  addSpaceRow();
+}
+</script>
+{% endblock %}

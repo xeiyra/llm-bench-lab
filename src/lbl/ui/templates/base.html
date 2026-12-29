@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}llm-bench-lab{% endblock %}</title>
+  <link rel="stylesheet" href="/static/theme.css">
+  <script src="/static/vendor/htmx.min.js" defer></script>
+</head>
+<body>
+  <header>
+    <strong>llm-bench-lab</strong>
+    <nav>
+      <a href="/ui">Dashboard</a>
+      <a href="/ui/builder">Builder</a>
+      <a href="/ui/models">Models</a>
+      <a href="/ui/builds">Builds</a>
+      <a href="/ui/compare">Compare</a>
+      <a href="/ui/settings">Settings</a>
+    </nav>
+  </header>
+  <main>
+{% block content %}{% endblock %}
+  </main>
+  <script>
+  // Keep the caret visible in overflowing fields: browsers scroll while
+  // typing, but keyboard caret movement (arrows, Home, End) can leave the
+  // caret scrolled out of view. A hidden mirror span measures the caret's
+  // pixel offset with the field's own font.
+  (function () {
+    const MIRROR_TYPES = /^(text|search|url|tel|email|number)$/;
+    const mirror = document.createElement("span");
+    mirror.style.cssText =
+      "position:absolute;top:-9999px;left:0;visibility:hidden;white-space:pre;";
+    document.body.appendChild(mirror);
+
+    function keepCaretVisible(el) {
+      const cs = getComputedStyle(el);
+      mirror.style.fontFamily = cs.fontFamily;
+      mirror.style.fontSize = cs.fontSize;
+      mirror.style.fontWeight = cs.fontWeight;
+      mirror.style.fontStyle = cs.fontStyle;
+      mirror.style.letterSpacing = cs.letterSpacing;
+      mirror.textContent = el.value.slice(0, el.selectionStart);
+      const caret = mirror.offsetWidth + (parseFloat(cs.paddingLeft) || 0);
+      if (caret > el.scrollLeft + el.clientWidth) {
+        el.scrollLeft = caret - el.clientWidth + 4;
+      } else if (caret < el.scrollLeft) {
+        el.scrollLeft = caret - 4;
+      }
+    }
+
+    document.addEventListener("keyup", (e) => {
+      const el = e.target;
+      if (el.tagName === "TEXTAREA" ||
+          (el.tagName === "INPUT" && MIRROR_TYPES.test(el.type))) {
+        keepCaretVisible(el);
+      }
+    });
+  })();
+  </script>
+</body>
+</html>

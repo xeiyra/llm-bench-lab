@@ -1,0 +1,174 @@
+{% extends "beginner_base.html" %}
+{% block title %}Results — llm-bench-lab{% endblock %}
+{% block content %}
+<p><a href="/">← Home</a></p>
+<h1>Results</h1>
+
+{% if not view %}
+  <p>Nothing to show yet — <a href="/start">run your first experiment</a>.</p>
+{% else %}
+  {% set progress = view.progress %}
+  <p>{{ view.experiment.name }} · {{ view.status_label }}</p>
+  <p id="progress-line">{{ progress.completed }} of {{ progress.planned }} settings done.</p>
+  {% if view.status_note %}
+  <p class="status-note">{{ view.status_note }}</p>
+  {% endif %}
+  {% if view.can_retry %}
+  <p>
+    <button type="button" onclick="retryExperiment()">Retry experiment</button>
+    <span id="retry-note"></span>
+  </p>
+  <script>
+    // Beginner retry: re-queue retryable trials and clear the queue halt via
+    // the existing resume endpoint (loopback needs no auth, like the wizard).
+    async function retryExperiment() {
+      const note = document.getElementById("retry-note");
+      try {
+        const response = await fetch(
+          "/api/experiments/{{ view.experiment.id }}/resume", { method: "POST" });
+        if (!response.ok) throw new Error(response.statusText);
+        location.reload();
+      } catch (e) {
+        note.textContent = "Retry failed: " + e.message;
+      }
+    }
+  </script>
+  {% endif %}
+
+  {% if view.best %}
+    <h2>Best settings</h2>
+    {% for item in view.best.value_labels %}
+      {% if item.value is not none %}
+        <p class="hero-value"><strong>{{ item.value }}</strong> {{ item.label }}</p>
+      {% endif %}
+    {% endfor %}
+    <ul>
+      {% for setting in view.best.settings %}
+        <li>{{ setting.label }}: {{ setting.value }}</li>
+      {% endfor %}
+    </ul>
+    <p><a href="/ui/experiments/{{ view.experiment.id }}">Full details (expert view)</a></p>
+    {% if view.launch_command %}
+      <h2>Run it yourself</h2>
+      <p>Copy this command to run your model with the best settings:</p>
+      <pre id="launch-command">{{ view.launch_command }}</pre>
+      <p>
+        <button type="button" onclick="copyCommand()">Copy command</button>
+        <span id="copy-note"></span>
+      </p>
+      <p>
+        Download:
+        <a href="/api/export/{{ view.best.trial_id }}?format=shell">shell</a> ·
+        <a href="/api/export/{{ view.best.trial_id }}?format=json">json</a> ·
+        <a href="/api/export/{{ view.best.trial_id }}?format=env">env</a>
+      </p>
+      <script>
+        async function copyCommand() {
+          const text = document.getElementById("launch-command").textContent;
+          const note = document.getElementById("copy-note");
+          try {
+            await navigator.clipboard.writeText(text);
+            note.textContent = "Copied!";
+          } catch (e) {
+            // Clipboard unavailable (e.g. non-localhost): select for manual copy.
+            const range = document.createRange();
+            range.selectNodeContents(document.getElementById("launch-command"));
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            note.textContent = "Selected — press Ctrl/Cmd+C to copy.";
+          }
+        }
+      </script>
+    {% endif %}
+    {% if view.objectives|length > 1 %}
+      <p>Options that balance both:</p>
+      <ul>
+        {% for row in view.rows %}
+          {% if row.pareto %}
+            <li>Run {{ row.trial_id }}:
+              {%- for item in row.value_labels %}
+                {%- if item.value is not none %}{{ item.value }} {{ item.label }}{% endif %}
+                {%- if not loop.last and item.value is not none %}, {% endif %}
+              {%- endfor %}
+            </li>
+          {% endif %}
+        {% endfor %}
+      </ul>
+    {% endif %}
+  {% elif progress.completed > 0 %}
+    <p>Runs are finishing — the best settings appear here once the experiment finishes.</p>
+  {% elif view.status_label == "still running" %}
+    <p>Still running — nothing has finished yet.</p>
+  {% endif %}
+
+  {% if view.rows %}
+    <h2>All runs</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Run</th>
+          {% for obj in view.objectives %}
+            <th>{{ view.metric_label if view.objectives|length == 1 else obj.metric }}</th>
+          {% endfor %}
+          <th>Settings</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in view.rows %}
+          <tr>
+            <td>{{ row.trial_id }}{% if row.pareto %} ★{% endif %}</td>
+            {% for item in row.value_labels %}
+              <td>{{ row.values[item.metric] if row.values[item.metric] is not none else "—" }}</td>
+            {% endfor %}
+            <td>{% for setting in row.settings %}{{ setting.label }}: {{ setting.value }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+
+  {% if view.chart.trial_ids %}
+    <h2>{{ view.metric_label }} per run</h2>
+    <div id="compare-bars" style="width:100%;max-width:900px;height:420px;"></div>
+    <script src="/static/vendor/plotly.min.js"></script>
+    <script>
+      async function loadBars() {
+        const response = await fetch(
+          "/api/charts/compare-bars?trial_ids={{ view.chart.trial_ids | join(',') }}&metric={{ view.chart.metric }}");
+        if (!response.ok) return;
+        const data = await response.json();
+        const traces = (data.series || []).map(series => ({
+          x: series.points.map(p => p.x),
+          y: series.points.map(p => p.y),
+          name: series.name,
+        }));
+        Plotly.newPlot("compare-bars", traces, { title: data.title });
+      }
+      loadBars();
+    </script>
+  {% endif %}
+
+  {% if view.watch %}
+    <script>
+      // Watch view: poll the existing trials endpoint and reload once ANY
+      // trial's status changes, so the server-rendered hero stays the single
+      // source of truth. The old poll keyed the reload off the completed count
+      // alone, so retried runs that failed left the page sitting on "still
+      // running" until a manual reload (user-reported).
+      const EXPERIMENT_ID = {{ view.experiment.id }};
+      const EXPECTED_STATUSES = "{{ view.watch_statuses | join(',') }}";
+      async function watch() {
+        try {
+          const response = await fetch("/api/trials?experiment_id=" + EXPERIMENT_ID);
+          if (!response.ok) return;
+          const trials = (await response.json()).trials || [];
+          const current = trials.map(t => t.status).sort().join(",");
+          if (current !== EXPECTED_STATUSES) location.reload();
+        } catch (e) { /* transient: retry on the next tick */ }
+      }
+      setInterval(watch, 5000);
+    </script>
+  {% endif %}
+{% endif %}
+{% endblock %}

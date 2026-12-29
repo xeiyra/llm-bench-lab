@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Builds — llm-bench-lab{% endblock %}
+{% block content %}
+<h1>Builds</h1>
+{% set notice = request.query_params.get("notice") %}
+{% if notice %}<p id="detect-notice">{{ notice }}</p>{% endif %}
+<p>Detect scans the engines dir with
+<code>--version</code>/<code>--help</code>/<code>--list-devices</code> only — no
+model is loaded — and replaces the recorded builds under it with what it
+finds. Builds outside the scan scope and builds still referenced by an
+experiment are kept. Default devices (iGPU excluded):
+{% for name in default_devices_resolved %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+{% if not default_devices_resolved %}(none){% endif %}</p>
+
+<p>
+  <button type="button" onclick="detectBuilds()">Detect builds</button>
+  <span id="detect-status"></span>
+</p>
+
+{% if not builds %}
+<p>No builds recorded yet.</p>
+{% endif %}
+
+<table>
+  <thead>
+    <tr>
+      <th>build</th><th>version</th><th>commit</th><th>layout</th>
+      <th>bin / lib dirs</th><th>backend</th><th>devices</th><th>capabilities</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for build in builds %}
+    <tr>
+      <td>{{ build.label }}</td>
+      <td>{{ build.version_string or "—" }}</td>
+      <td><code>{{ build.git_commit or "—" }}</code></td>
+      <td>{{ build.build_flags.layout if build.build_flags and build.build_flags.layout else "—" }}</td>
+      <td><small><code>{{ build.bin_dir }}</code><br><code>{{ build.lib_dir }}</code></small></td>
+      <td>{{ build.backend or "—" }}</td>
+      <td>
+        {% for device in build.devices %}
+          <span class="device">{{ device.device }} ({{ device.vram_mb }} MiB)
+          {% if device.is_igpu %}<strong>iGPU</strong>{% endif %}</span>
+          {% if not loop.last %}<br>{% endif %}
+        {% endfor %}
+        {% if not build.devices %}—{% endif %}
+      </td>
+      <td><small>
+        {% for tool in ["llama-server", "llama-bench", "llama-perplexity"] %}
+          {% if build.capabilities and build.capabilities[tool] %}
+            {{ tool }}: {{ build.capabilities[tool] | count_flags }}
+          {% endif %}
+          {% if not loop.last %}<br>{% endif %}
+        {% endfor %}
+        <br><code>{{ (build.capability_hash or "—")[:14] }}</code>
+      </small></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<script>
+function $(id) { return document.getElementById(id); }
+
+async function detectBuilds() {
+  $("detect-status").textContent = "detecting…";
+  const response = await fetch("/api/builds/detect", { method: "POST" });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    $("detect-status").textContent = "detect failed: " + (result.detail || response.statusText);
+    return;
+  }
+  const pruned = result.pruned || [];
+  const kept = result.kept_referenced || [];
+  const notice = `${result.count} builds detected` +
+    (pruned.length ? `; pruned ${pruned.join(", ")}` : "") +
+    (kept.length ? `; kept ${kept.join(", ")} (experiments still reference them)` : "");
+  location.href = `/ui/builds?notice=${encodeURIComponent(notice)}`;
+}
+</script>
+{% endblock %}

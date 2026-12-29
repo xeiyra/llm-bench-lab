@@ -1,0 +1,113 @@
+{% extends "beginner_base.html" %}
+{% set improve = setup.question == "current" %}
+{% set title = "Improve what I run now" if improve else "Find settings for a model" %}
+{% block title %}{{ title }} — llm-bench-lab{% endblock %}
+{% block content %}
+<p><a href="/">← Home</a></p>
+<h1>{{ title }}</h1>
+
+{% if not improve and not models %}
+  <p>No models yet — <a href="/ui/models">add one</a>, then come back.</p>
+{% else %}
+  <form method="get" action="/start" id="choice">
+    <input type="hidden" name="question" value="{{ setup.question }}">
+    {% if improve %}
+      {% if entries %}
+      <label>Entry in your llama-swap config
+        <select name="entry" onchange="this.form.n_ctx.value=''; this.form.submit()">
+          {% for name in entries %}
+          <option value="{{ name }}" {% if name == setup.entry %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% endif %}
+    {% else %}
+      <label>Model
+        <select name="model_id" onchange="this.form.n_ctx.value=''; this.form.submit()">
+          {% for model in models %}
+          <option value="{{ model.id }}" {% if setup.model and model.id == setup.model.id %}selected{% endif %}>{{ model.name }} — {{ model.size_label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    {% endif %}
+
+    <label>Context size
+      <input type="number" name="n_ctx" min="{{ n_ctx_min }}" value="{{ setup.n_ctx or '' }}" onchange="this.form.submit()">
+    </label>
+    <p class="hint">How much text the model can keep in mind at once, counted in tokens (a token is about three quarters of a word). More needs more memory. It is never made smaller than what you set here.</p>
+
+    <fieldset>
+      <legend>How thorough</legend>
+      <label><input type="radio" name="quick" value="0" {% if not setup.quick %}checked{% endif %} onchange="this.form.submit()"> Full: tries more settings</label>
+      <label><input type="radio" name="quick" value="1" {% if setup.quick %}checked{% endif %} onchange="this.form.submit()"> Quick: tries fewer, so it may miss a faster one</label>
+    </fieldset>
+
+    {% if improve %}
+    <p class="hint">Cache quality, memory use and everything else stay as your entry has them. Only speed settings are changed.</p>
+    {% else %}
+    <details {% if setup.cache_quality != "q8_0" or setup.memory != "100" %}open{% endif %}>
+      <summary>Options</summary>
+      <label>Cache quality
+        <select name="cache_quality" onchange="this.form.submit()">
+          <option value="q8_0" {% if setup.cache_quality == "q8_0" %}selected{% endif %}>q8_0 — balanced (recommended)</option>
+          <option value="f16" {% if setup.cache_quality == "f16" %}selected{% endif %}>f16 — most precise, needs more memory</option>
+          <option value="q4_0" {% if setup.cache_quality == "q4_0" %}selected{% endif %}>q4_0 — needs the least memory, less precise</option>
+        </select>
+      </label>
+      <p class="hint">The cache is the model's memory of the conversation so far. This sets how precisely it is stored.</p>
+      <label>Memory use
+        <select name="memory" onchange="this.form.submit()">
+          <option value="100" {% if setup.memory == "100" %}selected{% endif %}>Up to all free graphics memory (default)</option>
+          <option value="95" {% if setup.memory == "95" %}selected{% endif %}>Up to 95% of it — leaves some room</option>
+          <option value="90" {% if setup.memory == "90" %}selected{% endif %}>Up to 90% of it — leaves more room</option>
+          <option value="90-100" {% if setup.memory == "90-100" %}selected{% endif %}>Between 90% and 100% — skips settings that leave much unused</option>
+        </select>
+      </label>
+      <p class="hint">Graphics memory (VRAM) is the memory on your graphics card.</p>
+    </details>
+    {% endif %}
+    <noscript><p><button type="submit">Check these choices</button></p></noscript>
+  </form>
+
+  {% if holders %}
+  <p class="warning">
+    {% if "llama-swap" in holders %}llama-swap is running and uses the graphics card.{% else %}Another program ({{ holders | join(", ") }}) is using the graphics card.{% endif %}
+    Stop it before you start, or the measurement waits. Start it again when the measurement is done.
+  </p>
+  {% endif %}
+  {% for blocker in setup.blockers %}
+  <p class="blocker">{{ blocker }}</p>
+  {% endfor %}
+  {% for note in setup.notes %}
+  <p class="status-note">{{ note }}</p>
+  {% endfor %}
+
+  {% if not setup.blockers %}
+  <h2>Ready</h2>
+  <p>This takes up to about {{ up_to }} (an estimate). The computer should not do other heavy work meanwhile. You can close this page; the measurement goes on.</p>
+  <p><button type="button" id="start-button" onclick="startMeasuring()">Start measuring</button></p>
+  <p id="start-note"></p>
+  <script type="application/json" id="choice-body">{{ request_body | tojson }}</script>
+  <script>
+    async function startMeasuring() {
+      const note = document.getElementById("start-note");
+      const button = document.getElementById("start-button");
+      button.disabled = true;
+      try {
+        const response = await fetch("/api/experiments/simple", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: document.getElementById("choice-body").textContent,
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : response.statusText);
+        location.href = "/results?experiment_id=" + data.experiment_id;
+      } catch (e) {
+        note.textContent = "Could not start: " + e.message;
+        button.disabled = false;
+      }
+    }
+  </script>
+  {% endif %}
+{% endif %}
+{% endblock %}

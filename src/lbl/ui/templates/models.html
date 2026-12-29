@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Models — llm-bench-lab{% endblock %}
+{% block content %}
+<h1>Models</h1>
+<p>Populate via <code>POST /api/models/scan</code> (or <code>POST /api/models</code>);
+GGUF headers are read, tensor data never is. Sidecars are classified from
+metadata, not filenames.</p>
+
+<p>
+  <button type="button" onclick="scanRoots()">Scan roots</button>
+  add path: <input type="text" id="model-path" size="50" placeholder="/path/to/model-dir">
+  <button type="button" onclick="addModel()">Add model</button>
+  <span id="action-status"></span>
+</p>
+
+{% if not models %}
+<p>No models recorded yet.</p>
+{% endif %}
+
+{% for model in models %}
+<section class="model-card">
+  <h2>{{ model.path }}</h2>
+  <table>
+    <tbody>
+      <tr><th>arch / quant</th>
+          <td>{{ model.arch or "—" }} / {{ model.quant or "—" }}
+              <small>({{ model.metadata.quant_source or "?" }})</small></td></tr>
+      <tr><th>size</th><td>{{ model.file_size | filesize }} (shards)</td></tr>
+      <tr><th>params</th><td>{{ model.param_count if model.param_count is not none else "—" }}</td></tr>
+      <tr><th>MoE</th>
+          <td>{% if model.is_moe %}yes — {{ model.n_expert }} experts, {{ model.n_expert_used }} used
+              {% else %}no{% endif %}</td></tr>
+      <tr><th>n_ctx_train</th><td>{{ model.n_ctx_train or "—" }}</td></tr>
+      <tr><th>sha256</th><td><code>{{ model.sha256 or "not computed" }}</code></td></tr>
+    </tbody>
+  </table>
+
+  <h3>Shards</h3>
+  <ul>
+  {% for shard in model.shard_paths %}
+    <li><code>{{ shard }}</code></li>
+  {% endfor %}
+  </ul>
+
+  <h3>Sidecars</h3>
+  {% if not model.sidecar_files %}<p>none</p>{% endif %}
+  <ul>
+  {% for sidecar in model.sidecar_files %}
+    <li><strong>{{ sidecar.kind }}</strong> — <code>{{ sidecar.path }}</code>
+        ({{ sidecar.bytes | filesize }})
+        {% if sidecar.sha256 %}<br><small>sha256 (provided): <code>{{ sidecar.sha256[:12] }}…</code></small>{% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+
+  {% if model.metadata.provided_hashes %}
+  <h3>Provided hashes (SHA256SUMS)</h3>
+  <ul>
+  {% for relpath, digest in model.metadata.provided_hashes.items() %}
+    <li><code>{{ digest[:12] }}…</code> {{ relpath }}</li>
+  {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endfor %}
+
+<script>
+function $(id) { return document.getElementById(id); }
+
+async function scanRoots() {
+  $("action-status").textContent = "scanning…";
+  const response = await fetch("/api/models/scan", { method: "POST" });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    $("action-status").textContent = "scan failed: " + (result.detail || response.statusText);
+    return;
+  }
+  location.reload();
+}
+
+async function addModel() {
+  const path = $("model-path").value.trim();
+  if (!path) {
+    $("action-status").textContent = "enter a model directory path first";
+    return;
+  }
+  $("action-status").textContent = "adding…";
+  const response = await fetch("/api/models", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    $("action-status").textContent = "add failed: " + (result.detail || response.statusText);
+    return;
+  }
+  location.reload();
+}
+</script>
+{% endblock %}

@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% block title %}Experiment {{ experiment.id }} — llm-bench-lab{% endblock %}
+{% block content %}
+<h1>Experiment {{ experiment.id }} — {{ experiment.name }}</h1>
+<p>
+  status: {{ experiment.status }} · build {{ experiment.build_id if experiment.build_id is not none else "—" }}
+  · models {{ model_names | join(", ") if model_names else "—" }}
+  {% if experiment.status == "created" or experiment.status == "paused" %}
+    <button onclick="resumeExperiment()">Resume</button>
+  {% endif %}
+  <button onclick="deleteExperiment()">Delete</button>
+  <span id="delete-status"></span>
+  <button onclick="loadIntoBuilder()">Load config into builder</button>
+  <a href="/ui/builder">Builder</a>
+</p>
+{% if experiment.error %}
+<div style="border:1px solid #c00;padding:8px;margin:8px 0;">
+  <strong>Ask error:</strong> {{ experiment.error }}<br>
+  Edit the space/strategy (PATCH /api/experiments/{{ experiment.id }}, or
+  <a href="/ui/builder?from_experiment={{ experiment.id }}">load into the builder</a>), then Resume.
+</div>
+{% endif %}
+
+<h2>Optimal parameters</h2>
+{% if optimal["kind"] == "no-objectives" %}
+  <p>No objectives set — start the experiment with objectives to rank trials.</p>
+{% elif optimal["kind"] == "single" %}
+  {% if optimal["best"] is not none %}
+    <p>Best by {{ optimal["metric"] }} ({{ optimal["direction"] }}):
+      <a href="/ui/trials/{{ optimal["best"]["trial_id"] }}">trial {{ optimal["best"]["trial_id"] }}</a>
+      = {{ optimal["best"]["value"] | round(2) }}</p>
+    <p><code>{{ optimal["best"]["config"] | tojson }}</code></p>
+  {% else %}
+    <p>No completed trial has measured {{ optimal["metric"] }} yet — nothing to rank.</p>
+  {% endif %}
+{% elif optimal["front"] %}
+  <p>Pareto front ({{ optimal["front"] | length }} trial(s)):</p>
+  <table>
+    <thead>
+      <tr><th>trial</th>
+        {% for obj in optimal["objectives"] %}<th>{{ obj["metric"] }}</th>{% endfor %}
+        <th>config</th></tr>
+    </thead>
+    <tbody>
+    {% for entry in optimal["front"] %}
+      <tr>
+        <td><a href="/ui/trials/{{ entry["trial_id"] }}">trial {{ entry["trial_id"] }}</a></td>
+        {% for obj in optimal["objectives"] %}
+          {% set v = entry["metrics"].get(obj["metric"]) %}
+          <td>{% if v is not none %}{{ v | round(2) }}{% else %}—{% endif %}</td>
+        {% endfor %}
+        <td><code>{{ entry["config"] | tojson | truncate(60, true) }}</code></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% else %}
+  <p>No completed trials on the Pareto front yet.</p>
+{% endif %}
+
+<h2>Trials</h2>
+<table>
+  <thead>
+    <tr><th>id</th><th>status</th><th>config</th><th>placement (est.)</th>
+        <th>measured</th><th>failure</th></tr>
+  </thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td><a href="/ui/trials/{{ row.trial.id }}">{{ row.trial.id }}</a></td>
+      <td>{{ row.trial.status }}{% if row.trial.id in pareto_ids %} <span title="on the Pareto front (multi-objective)">[pareto]</span>{% endif %}</td>
+      <td><code>{{ (row.trial.config | tojson) | truncate(80, true) }}</code></td>
+      <td>
+        {% if row.trial.placement %}
+          vram {{ row.trial.placement.vram_peak_mb }} MiB · ram {{ row.trial.placement.ram_peak_mb }} MiB
+        {% else %}—{% endif %}
+      </td>
+      <td>
+        {% if row.measured_vram_peak_mb is not none %}peak {{ row.measured_vram_peak_mb | round(1) }} MiB{% endif %}
+        {% if row.measured_ram_min_mb is not none %} · ram min {{ row.measured_ram_min_mb | round(1) }} MiB{% endif %}
+        {% if row.measured_vram_peak_mb is none and row.measured_ram_min_mb is none %}—{% endif %}
+      </td>
+      <td>{{ row.trial.failure_reason or "" }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6">none — start via POST /api/experiments/{{ experiment.id }}/start</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Charts</h2>
+<p>
+  metric: <select id="metric-select">
+    <option value="tg_tps">tg_tps</option>
+    <option value="pp_tps">pp_tps</option>
+  </select>
+  x: <input type="text" id="x-param" placeholder="auto">
+  y: <input type="text" id="y-param" placeholder="auto">
+  <button onclick="loadHeatmap()">Heatmap</button>
+  <button onclick="loadDepthCurve()">Depth curve</button>
+</p>
+<div id="heatmap" style="width:100%;max-width:900px;height:420px;"></div>
+<div id="depth-curve" style="width:100%;max-width:900px;height:420px;"></div>
+
+<script src="/static/vendor/plotly.min.js"></script>
+<script>
+function $(id) { return document.getElementById(id); }
+
+async function resumeExperiment() {
+  const response = await fetch(`/api/experiments/{{ experiment.id }}/resume`, { method: "POST" });
+  const result = await response.json().catch(() => ({}));
+  if (response.ok) location.reload();
+  else $("metric-select").title = JSON.stringify(result);
+}
+
+function loadIntoBuilder() {
+  location.href = "/ui/builder?from_experiment={{ experiment.id }}";
+}
+
+async function deleteExperiment() {
+  if (!confirm(`Delete experiment {{ experiment.id }} and all its trials?`)) return;
+  const response = await fetch(`/api/experiments/{{ experiment.id }}`, { method: "DELETE" });
+  const result = await response.json().catch(() => ({}));
+  if (response.ok) location.href = "/ui";
+  else $("delete-status").textContent = result.detail || response.statusText;
+}
+
+async function loadHeatmap() {
+  const metric = $("metric-select").value;
+  const params = new URLSearchParams({ experiment_id: "{{ experiment.id }}", metric });
+  if ($("x-param").value) params.set("x_param", $("x-param").value);
+  if ($("y-param").value) params.set("y_param", $("y-param").value);
+  const response = await fetch(`/api/charts/heatmap?${params}`);
+  if (!response.ok) return;
+  const data = await response.json();
+  // Explicit nulls stay null: Plotly draws gaps, never interpolates.
+  Plotly.newPlot("heatmap", [{
+    type: "heatmap",
+    x: data.x_values,
+    y: data.y_values,
+    z: data.z,
+    coloraxis: "c1",
+  }], { title: data.title });
+}
+
+async function loadDepthCurve() {
+  const metric = $("metric-select").value;
+  const params = new URLSearchParams({ experiment_id: "{{ experiment.id }}", metric });
+  const response = await fetch(`/api/charts/depth-curve?${params}`);
+  if (!response.ok) return;
+  const data = await response.json();
+  const traces = (data.series || []).map(series => ({
+    x: series.points.map(p => p.x),
+    y: series.points.map(p => p.y),
+    name: series.name,
+    error_y: {
+      type: "data",
+      symmetric: false,
+      array: series.points.map(p => p.err_hi === null ? undefined : p.err_hi - p.y),
+      arrayminus: series.points.map(p => p.err_lo === null ? undefined : p.y - p.err_lo),
+    },
+    connectgaps: false,
+  }));
+  Plotly.newPlot("depth-curve", traces, {
+    title: data.title,
+    xaxis: { title: `${data.x.label}${data.x.unit ? " (" + data.x.unit + ")" : ""}` },
+    yaxis: { title: data.y.label },
+  });
+}
+</script>
+{% endblock %}

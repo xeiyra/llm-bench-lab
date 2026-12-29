@@ -1,0 +1,9 @@
+Available devices:
+  ROCm0: AMD Radeon RX 6950 XT (16368 MiB, 16338 MiB free)
+  ROCm1: AMD Ryzen 5 7600 6-Core Processor (15593 MiB, 16550 MiB free)
+  BLAS: OpenBLAS (0 MiB, 0 MiB free)
+
+ggml_cuda_init: found 2 ROCm devices (Total VRAM: 31961 MiB):
+  Device 0: AMD Radeon RX 6950 XT, gfx1030 (0x1030), VMM: no, Wave Size: 32, VRAM: 16368 MiB
+  Device 1: AMD Ryzen 5 7600 6-Core Processor, gfx1036 (0x1036), VMM: no, Wave Size: 32, VRAM: 15593 MiB
+ggml_backend_cuda_get_available_uma_memory: final available_memory_kb: 16947792

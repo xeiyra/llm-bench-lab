@@ -1,0 +1,22 @@
+# runtime data: SQLite DB, artifacts, locks, logs
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# this computer's settings (copy of config.example.toml)
+config.toml
+
+# private: plans, audits and notes that name this computer
+local/
+NOTES.md
+
+# environments / caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/

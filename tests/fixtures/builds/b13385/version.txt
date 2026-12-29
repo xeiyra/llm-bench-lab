@@ -1,0 +1,8 @@
+ggml_cuda_init: found 2 ROCm devices (Total VRAM: 31961 MiB):
+  Device 0: AMD Radeon RX 6950 XT, gfx1030 (0x1030), VMM: no, Wave Size: 32, VRAM: 16368 MiB
+  Device 1: AMD Ryzen 5 7600 6-Core Processor, gfx1036 (0x1036), VMM: no, Wave Size: 32, VRAM: 15593 MiB
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = AMD Radeon RX 6950 XT (RADV NAVI21) (radv) | uma: 0 | rebar: 0 | fp16: dot2 | bf16: 0 | fp8: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+ggml_vulkan: 1 = AMD Ryzen 5 7600 6-Core Processor (RADV RAPHAEL_MENDOCINO) (radv) | uma: 1 | rebar: 1 | fp16: dot2 | bf16: 0 | fp8: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+version: 1.2.0-dev (build 13385, commit 451ada150)
+built with GNU 16.2.1 for Linux x86_64

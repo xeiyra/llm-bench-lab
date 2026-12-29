@@ -1,0 +1,20 @@
+# Settings for llm-bench-lab.
+# install.sh writes config.toml from this file. You can edit config.toml at any
+# time; stop the app and start it again to apply the change.
+
+# The folder with your llama.cpp build: the one holding llama-server and
+# llama-bench, or a folder above it (for example your llama.cpp checkout).
+engines_dir = "~/llama.cpp"
+
+# The folders with your model files (.gguf). Subfolders are searched too.
+model_roots = ["~/models"]
+
+# Your llama-swap config file, only for "Improve what I run now".
+# The app reads it and never changes it.
+# llamaswap_config = "/path/to/llama-swap/config.yaml"
+
+# Everything below is chosen automatically. Set it only if the choice is wrong.
+# default_build = "build"            # folder name of the build to use
+# default_devices = ["CUDA0"]        # device name, as "llama-bench --list-devices" prints it
+# gpu_device_id = "0x73a5"           # AMD only: which card to read memory and power from
+# bind_port = 8310                   # the page is http://127.0.0.1:8310

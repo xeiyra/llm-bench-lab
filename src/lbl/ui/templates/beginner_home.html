@@ -1,0 +1,25 @@
+{% extends "beginner_base.html" %}
+{% block title %}llm-bench-lab{% endblock %}
+{% block content %}
+<h1>What do you want to do?</h1>
+
+<p>{{ machine_line }}</p>
+<p>{{ readiness }}</p>
+
+<ul class="choices">
+  <li>
+    <a href="/start?question=new">Find settings for a model</a>
+    <span>For a model you have not set up yet.</span>
+  </li>
+  {% if can_improve %}
+  <li>
+    <a href="/start?question=current">Improve what I run now</a>
+    <span>Is anything faster than an entry in your llama-swap config? (llama-swap is the program that loads your models when something asks for them.)</span>
+  </li>
+  {% endif %}
+  <li>
+    <a href="/results">See my results</a>
+  </li>
+</ul>
+<p><a href="/ui">Advanced view</a></p>
+{% endblock %}

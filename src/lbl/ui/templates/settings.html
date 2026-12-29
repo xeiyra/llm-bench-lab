@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Settings — llm-bench-lab{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+
+<h2>Recovery hook</h2>
+<p>Runs ONLY on an explicit click (POST <code>/api/system/recovery</code>); never
+automatic. Exit 0 clears <code>needs_recovery</code>. The command
+defaults to empty.</p>
+<label for="recovery-hook">Current command:</label>
+<input id="recovery-hook" type="text" style="width:60ch" value="{{ recovery_hook_command }}"
+       placeholder="(empty — hook not configured)">
+<button onclick="saveRecoveryHook()">Save</button>
+<span id="save-result"></span>
+{% if recovery_hook_last %}
+<p>Last run: exit {{ recovery_hook_last.exit_code }} at {{ recovery_hook_last.ran_at }}
+   <code>{{ recovery_hook_last.command }}</code>
+   {% if recovery_hook_last.stdout_tail %}<pre>{{ recovery_hook_last.stdout_tail }}</pre>{% endif %}
+   {% if recovery_hook_last.stderr_tail %}<pre>{{ recovery_hook_last.stderr_tail }}</pre>{% endif %}
+</p>
+{% else %}
+<p>Not run yet.</p>
+{% endif %}
+
+<script>
+async function saveRecoveryHook() {
+  const response = await fetch("/api/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ recovery_hook_command: document.getElementById("recovery-hook").value }),
+  });
+  document.getElementById("save-result").textContent =
+    response.ok ? "saved" : `error ${response.status}`;
+}
+</script>
+
+<h2>Configured defaults</h2>
+<p>Read-only here. Change <code>config.toml</code> and start the app again.</p>
+<table>
+  <tbody>
+  {% for key, value in config.items() %}
+    <tr><th>{{ key }}</th><td>{{ "automatic" if value == "" or value == [] else value }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

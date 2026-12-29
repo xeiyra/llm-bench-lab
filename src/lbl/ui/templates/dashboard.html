@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — llm-bench-lab{% endblock %}
+{% block content %}
+<h1>Dashboard</h1>
+
+<div id="precondition-banner" {% if not precondition_banner %}hidden{% endif %}
+     style="border:1px solid #c00;padding:8px;margin:8px 0;">
+  <strong>Precondition:</strong> <span id="precondition-text">{{ precondition_banner.detail if precondition_banner else "" }}</span>
+</div>
+
+<div id="recovery-banner" {% if not needs_recovery %}hidden{% endif %}
+     style="border:1px solid #c60;padding:8px;margin:8px 0;">
+  <strong>needs_recovery:</strong> VRAM did not return to baseline after a trial.
+  <button onclick="runRecovery()">Run recovery hook</button>
+  <span id="recovery-result"></span>
+</div>
+
+{% if alert_experiment %}
+<div id="alert-banner" style="border:1px solid #c00;padding:8px;margin:8px 0;">
+  <strong>Alert:</strong>
+  <a href="/ui/experiments/{{ alert_experiment.id }}">experiment {{ alert_experiment.id }}</a>:
+  {{ alert_experiment.error }}
+</div>
+{% else %}
+<div id="alert-banner" hidden style="border:1px solid #c00;padding:8px;margin:8px 0;"></div>
+{% endif %}
+
+<h2>Queue</h2>
+<p id="queue-state">paused={{ queue.paused }} halted={{ queue.halted }}
+   current={{ queue.current_trial_id if queue.current_trial_id is not none else "—" }}
+   queued=[{{ queue.queued_trial_ids | join(", ") }}]
+   gpu lock: {{ "free" if queue.gpu_lock.available else "held" }}</p>
+<button onclick="queueAction('pause')">Pause queue</button>
+<button onclick="queueAction('resume')">Resume queue</button>
+
+<h2>Live trial</h2>
+<p id="live-trial">current: {{ queue.current_trial_id if queue.current_trial_id is not none else "—" }}</p>
+<table id="telemetry-strip">
+  <tbody>
+    <tr><th>vram used</th><td id="t-vram">—</td></tr>
+    <tr><th>ram available</th><td id="t-ram">—</td></tr>
+    <tr><th>child rss</th><td id="t-rss">—</td></tr>
+    <tr><th>gpu util</th><td id="t-util">—</td></tr>
+    <tr><th>temp edge / junction</th><td id="t-temp">—</td></tr>
+    <tr><th>power</th><td id="t-power">—</td></tr>
+  </tbody>
+</table>
+
+<h2>Experiments</h2>
+<table>
+  <tbody>
+  {% for exp in experiments %}
+    <tr>
+      <td><a href="/ui/experiments/{{ exp.id }}">{{ exp.id }}</a></td><td>{{ exp.name }}</td><td id="exp-status-{{ exp.id }}">{{ exp.status }}</td>
+      <td><button onclick="startExperiment({{ exp.id }})">Start</button>
+          <button onclick="cancelExperiment({{ exp.id }})">Cancel</button>
+          <button onclick="deleteExperiment({{ exp.id }})">Delete</button></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4">none — <a href="/ui/builder">builder</a> or POST /api/experiments</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Recent trials</h2>
+<table>
+  <tbody>
+  {% for trial in trials %}
+    <tr>
+      <td><a href="/ui/trials/{{ trial.id }}">{{ trial.id }}</a></td>
+      <td>exp {{ trial.experiment_id }}</td>
+      <td>{{ trial.status }}</td>
+      <td>{{ trial.failure_reason or "" }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4">none</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Machine</h2>
+<table>
+  <tbody>
+    <tr><th>hostname</th><td>{{ machine.hostname }}</td></tr>
+    <tr><th>cpu</th><td>{{ machine.cpu or "—" }} ({{ machine.cpu_cores or "?" }} cores)</td></tr>
+    <tr><th>gpu (dGPU)</th>
+        <td>{{ machine.gpu_name or "—" }}{% if machine.gpu_pci_id %} ({{ machine.gpu_pci_id }}){% endif %}
+            {% if machine.vram_mb %} — {{ machine.vram_mb }} MiB{% endif %}</td></tr>
+    <tr><th>igpu cards</th>
+        <td>{% if machine.driver_info.igpu %}
+              {% for c in machine.driver_info.igpu %}{{ c.vendor_name or c.vendor }}:{{ c.device }} @ {{ c.card }} ({{ (c.vram_bytes // 1048576) if c.vram_bytes is not none else "?" }} MiB){% if not loop.last %}, {% endif %}{% endfor %}
+            {% else %}none{% endif %}</td></tr>
+    <tr><th>ram / swap</th>
+        <td>{{ machine.ram_mb or "?" }} MB / {{ machine.swap_mb or "?" }} MB</td></tr>
+    <tr><th>os</th>
+        <td>{{ machine.os or "—" }} (kernel {{ machine.driver_info.kernel or "—" }})</td></tr>
+  </tbody>
+</table>
+<p>Capture a fresh snapshot: <code>POST /api/machines</code>.</p>
+
+<script>
+function $(id) { return document.getElementById(id); }
+async function post(url) {
+  const response = await fetch(url, { method: "POST" });
+  return response.json().catch(() => ({}));
+}
+function renderQueue(state) {
+  if (!state) return;
+  const lock = state.gpu_lock && state.gpu_lock.available ? "free" : "held";
+  $("queue-state").textContent =
+    `paused=${state.paused} halted=${state.halted} current=${state.current_trial_id ?? "—"}` +
+    ` queued=[${(state.queued_trial_ids || []).join(", ")}] gpu lock: ${lock}`;
+}
+async function queueAction(action) { renderQueue(await post("/api/queue/" + action)); }
+async function startExperiment(id) {
+  const result = await post(`/api/experiments/${id}/start`);
+  const queued = (result.queued || []).join(", ") || "—";
+  const rejected = result.rejected && result.rejected.length ? ` rejected: ${result.rejected.length}` : "";
+  $("live-trial").textContent = `queued: ${queued}${rejected}`;
+}
+async function cancelExperiment(id) { await post(`/api/experiments/${id}/cancel`); }
+async function deleteExperiment(id) {
+  if (!confirm(`Delete experiment ${id} and all its trials?`)) return;
+  const response = await fetch(`/api/experiments/${id}`, { method: "DELETE" });
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({}));
+    alert(result.detail || "delete failed");
+    return;
+  }
+  location.reload();
+}
+async function runRecovery() {
+  const result = await post("/api/system/recovery");
+  $("recovery-result").textContent = result.ran
+    ? `hook exit ${result.outcome.exit_code} at ${result.outcome.ran_at}`
+    : (result.detail || "not run");
+  if (result.ran && result.outcome.exit_code === 0) $("recovery-banner").hidden = true;
+}
+const es = new EventSource("/api/events");
+es.addEventListener("queue.state", (e) => renderQueue(JSON.parse(e.data)));
+es.addEventListener("telemetry", (e) => {
+  const s = JSON.parse(e.data);
+  const fmt = (value, unit) => (value !== null && value !== undefined) ? `${value} ${unit}` : "—";
+  $("t-vram").textContent = fmt(s.vram_used_mb, "MiB");
+  $("t-ram").textContent = fmt(s.ram_available_mb, "MiB");
+  $("t-rss").textContent = fmt(s.child_rss_mb, "MiB");
+  $("t-util").textContent = fmt(s.gpu_util_pct, "%");
+  $("t-temp").textContent = `${s.temp_edge_c ?? "—"} / ${s.temp_junction_c ?? "—"} °C`;
+  $("t-power").textContent = fmt(s.power_w, "W");
+  $("live-trial").textContent = `trial ${s.trial_id} — phase ${s.phase}`;
+});
+// The experiment the alert banner currently describes (rendered server-side
+// on load, or set by a live system.alert); null when the banner has no
+// experiment behind it.
+let alertExpId = {{ alert_experiment.id if alert_experiment else "null" }};
+es.addEventListener("system.alert", (e) => {
+  const alert = JSON.parse(e.data);
+  alertExpId = alert.experiment_id ?? null;
+  $("alert-banner").hidden = false;
+  $("alert-banner").textContent = `${alert.kind}: ${alert.message}`;
+  if (alert.kind === "needs_recovery") $("recovery-banner").hidden = false;
+  if (alert.kind === "precondition") {
+    $("precondition-banner").hidden = false;
+    $("precondition-text").textContent = alert.message;
+  }
+});
+es.addEventListener("experiment.status", (e) => {
+  const data = JSON.parse(e.data);
+  const cell = $("exp-status-" + data.experiment_id);
+  if (cell) cell.textContent = data.status;
+  // The banner's experiment left paused -> its recorded error lifted (resume/
+  // start); hide it. A fresh error re-shows the banner via system.alert.
+  if (alertExpId !== null && data.experiment_id === alertExpId && data.status !== "paused") {
+    $("alert-banner").hidden = true;
+    alertExpId = null;
+  }
+});
+</script>
+{% endblock %}

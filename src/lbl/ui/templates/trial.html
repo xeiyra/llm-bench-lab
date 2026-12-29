@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}Trial {{ trial.id }} — llm-bench-lab{% endblock %}
+{% block content %}
+<h1>Trial {{ trial.id }}</h1>
+<p>
+  status: <span id="status">{{ trial.status }}</span>
+  {% if trial.failure_reason %} — failure: {{ trial.failure_reason }}{% endif %}
+  · experiment {{ trial.experiment_id }} · model {{ trial.model_id if trial.model_id is not none else "—" }}
+  · device {{ trial.config.device or "—" }} · stage {{ trial.stage_reached or "—" }}
+  {% if trial.status in ("queued", "starting", "warmup", "running") %}
+    <button onclick="cancelTrial()">Cancel</button>
+  {% endif %}
+</p>
+{% if trial.failure_excerpt %}<pre>{{ trial.failure_excerpt }}</pre>{% endif %}
+
+<h2>Config</h2>
+<pre>{{ config_json }}</pre>
+
+<h2>Command lines</h2>
+{% if trial.command_lines %}
+  {% for line in trial.command_lines %}<pre>{{ line }}</pre>{% endfor %}
+{% else %}<p>—</p>{% endif %}
+
+<h2>Env snapshot</h2>
+<pre>{{ env_json }}</pre>
+
+<h2>Measurements</h2>
+{% if measurements %}
+<table>
+  <thead>
+    <tr><th>metric</th><th>depth</th><th>n</th><th>mean</th><th>median</th>
+        <th>stddev</th><th>min</th><th>max</th><th>source</th></tr>
+  </thead>
+  <tbody>
+  {% for m in measurements %}
+    <tr>
+      <td>{{ m.metric }}</td><td>{{ m.context_depth if m.context_depth is not none else "—" }}</td>
+      <td>{{ m.n }}</td>
+      <td>{{ m.mean | round(2) if m.mean is not none else "—" }}</td>
+      <td>{{ m.median | round(2) if m.median is not none else "—" }}</td>
+      <td>{{ m.stddev | round(2) if m.stddev is not none else "—" }}</td>
+      <td>{{ m.min | round(2) if m.min is not none else "—" }}</td>
+      <td>{{ m.max | round(2) if m.max is not none else "—" }}</td>
+      <td>{{ m.samples_source }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>No measurements yet.</p>
+{% endif %}
+
+<h2>Placement vs measured</h2>
+{% if placement %}
+<table>
+  <thead>
+    <tr><th></th><th>estimated (queue time)</th><th>measured (this trial)</th></tr>
+  </thead>
+  <tbody>
+    <tr><th>vram peak MiB</th>
+        <td>{{ placement.vram_peak_mb }}</td>
+        <td>{{ measured_vram_peak_mb | round(1) if measured_vram_peak_mb is not none else "—" }}</td></tr>
+    <tr><th>ram peak MiB</th>
+        <td>{{ placement.ram_peak_mb }}</td>
+        <td>{{ measured_ram_min_mb | round(1) if measured_ram_min_mb is not none else "—" }}
+            <small>(min available during trial)</small></td></tr>
+  </tbody>
+</table>
+<details>
+  <summary>components</summary>
+  <pre>{{ placement.components | tojson(indent=2) }}</pre>
+</details>
+{% else %}
+<p>No placement estimate on this trial (estimator computed at queue time from
+the GGUF header).</p>
+{% endif %}
+
+<h2>Resource timeline</h2>
+<div id="resource-timeline" style="width:100%;max-width:900px;height:420px;"></div>
+<script src="/static/vendor/plotly.min.js"></script>
+<script>
+async function loadTimeline() {
+  const response = await fetch("/api/charts/resource-timeline?trial_id={{ trial.id }}");
+  if (!response.ok) return;
+  const data = await response.json();
+  // Explicit nulls stay null: Plotly draws gaps, never interpolates.
+  const traces = (data.series || []).map(series => ({
+    x: series.points.map(p => p.x),
+    y: series.points.map(p => p.y),
+    name: series.name,
+    connectgaps: false,
+  }));
+  Plotly.newPlot("resource-timeline", traces, { title: data.title });
+}
+loadTimeline();
+</script>
+
+<h2>Resource samples (latest first)</h2>
+{% if samples %}
+<table>
+  <thead>
+    <tr><th>t_offset_ms</th><th>phase</th><th>vram used MiB</th><th>ram avail MiB</th>
+        <th>child rss MiB</th><th>gpu util %</th><th>power W</th></tr>
+  </thead>
+  <tbody>
+  {% for s in samples %}
+    <tr>
+      <td>{{ s.t_offset_ms }}</td><td>{{ s.phase or "—" }}</td>
+      <td>{{ s.vram_used_mb if s.vram_used_mb is not none else "—" }}</td>
+      <td>{{ s.ram_available_mb if s.ram_available_mb is not none else "—" }}</td>
+      <td>{{ s.child_rss_mb if s.child_rss_mb is not none else "—" }}</td>
+      <td>{{ s.gpu_util_pct if s.gpu_util_pct is not none else "—" }}</td>
+      <td>{{ s.power_w if s.power_w is not none else "—" }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p>—</p>{% endif %}
+
+<h2>Log tail</h2>
+<pre id="log-tail" style="max-height:400px;overflow:auto;">{% for line in log_lines %}{{ line }}
+{% endfor %}</pre>
+
+<script>
+function $(id) { return document.getElementById(id); }
+async function cancelTrial() {
+  await fetch("/api/trials/{{ trial.id }}/cancel", { method: "POST" });
+}
+const es = new EventSource("/api/events?trial_id={{ trial.id }}");
+es.addEventListener("trial.status", (e) => {
+  $("status").textContent = JSON.parse(e.data).status;
+});
+es.addEventListener("trial.log", (e) => {
+  const el = $("log-tail");
+  for (const line of JSON.parse(e.data).lines) el.textContent += line + "\n";
+  el.scrollTop = el.scrollHeight;
+});
+</script>
+{% endblock %}
