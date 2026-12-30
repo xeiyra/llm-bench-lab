@@ -484,8 +484,8 @@ def test_review_counts_the_most_trials(tmp_path):
     finally:
         conn.close()
     assert review["expanded"] == 20
-    # load + (8384 + 1500 new prompt tokens) / 150 + 3000 answer tokens / 25
-    assert review["time_estimate_s"] == pytest.approx(20 * (45 + 9884 / 150 + 120), abs=1)
+    # load + (8384 + 1500 new prompt tokens) / 150 + 4800 answer tokens / 25
+    assert review["time_estimate_s"] == pytest.approx(20 * (45 + 9884 / 150 + 192), abs=1)
 
 
 @pytest.mark.parametrize("modules", [["agent_replay"], ["concurrency"]])

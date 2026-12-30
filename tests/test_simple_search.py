@@ -69,8 +69,8 @@ def test_new_model_runs_the_stages_in_plan_order():
     assert list(dict.fromkeys(s.stage for s in steps)) == [
         "start", "mtp", "offload", "cache", "batch", "final"]
     # p_min 0.2 is the starting value, so it is not tried again.
-    assert labels(steps, "mtp") == ["MTP off", "MTP n_max 2", "MTP n_max 6",
-                                    "MTP p_min 0.4", "MTP p_min 0.8"]
+    assert labels(steps, "mtp") == ["MTP n_max 2", "MTP n_max 6", "MTP p_min 0.4",
+                                    "MTP p_min 0.8", "MTP off"]
     assert [s.settings["moe_cache_mib"] for s in steps if s.stage == "cache"] == [512, 2048]
     assert [(s.settings["n_batch"], s.settings["n_ubatch"])
             for s in steps if s.stage == "batch"] == [(512, 512), (2048, 2048)]
@@ -96,7 +96,8 @@ def test_existing_model_with_strings_and_missing_keys():
 
 def test_existing_model_without_mtp_tries_it_on():
     steps, _, _ = drive(DENSE_START, MTP, new=False, quick=True)
-    assert labels(steps, "mtp") == ["MTP n_max 2", "MTP n_max 6"]
+    assert labels(steps, "mtp") == ["MTP n_max 2", "MTP n_max 6", "MTP p_min 0.2",
+                                    "MTP p_min 0.4", "MTP p_min 0.8"]
     assert steps[2].settings == {**DENSE_START, "spec_type": "draft-mtp", "spec_draft_n_max": 2}
 
 
@@ -110,12 +111,23 @@ def test_finds_the_best_offload_value():
     assert verdict.gain_pct == pytest.approx((27 / 10 - 1) * 100)
 
 
-def test_mtp_off_winning_skips_p_min():
+def test_mtp_is_tuned_before_it_is_compared_with_off():
+    # Live-found: MTP as it was set lost to "off", so its better p_min was never tried.
+    def machine(settings, _):
+        if "spec_type" not in settings:
+            return trial(settings, 10)
+        return trial(settings, 9 if settings["spec_draft_p_min"] == 0.4 else 20)
+
+    steps, _, verdict = drive(MTP_START, MTP, machine)
+    assert labels(steps, "mtp")[-1] == "MTP off"
+    assert verdict.settings == {**MTP_START, "spec_draft_p_min": 0.4}
+
+
+def test_mtp_off_wins_when_no_tuning_beats_it():
     def machine(settings, _):
         return trial(settings, 20 if "spec_type" in settings else 10)
 
-    steps, _, verdict = drive(MTP_START, MTP, machine)
-    assert labels(steps, "mtp") == ["MTP off", "MTP n_max 2", "MTP n_max 6"]
+    _, _, verdict = drive(MTP_START, MTP, machine)
     assert verdict.settings == DENSE_START
 
 

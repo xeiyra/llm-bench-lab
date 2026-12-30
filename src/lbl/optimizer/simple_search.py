@@ -146,8 +146,10 @@ class _Replay:
         return True
 
     def better(self, settings: Settings, best: Settings) -> Settings:
-        score = self.score(settings)
-        return settings if score is not None and score < self.score(best) else best
+        score, best_score = self.score(settings), self.score(best)
+        if score is None:
+            return best
+        return settings if best_score is None or score < best_score else best
 
 
 def next_step(start: Mapping[str, Any], model: ModelShape, *, new_model: bool, quick: bool,
@@ -214,22 +216,26 @@ def _starting_point(search: _Replay, start: Settings, model: ModelShape,
 
 
 def _mtp(search: _Replay, best: Settings) -> Settings:
+    """Tune MTP first, then compare it with none: untuned MTP can lose to "off"
+    where tuned MTP wins."""
     spec_type = str(best.get("spec_type", "none"))
-    tries = []
+    on = best if _MTP in spec_type else {**best, "spec_type": _MTP}
+    tuned = on
+    for n_max in (2, 6):
+        settings = {**on, "spec_draft_n_max": n_max}
+        search.try_once(settings, "mtp", f"MTP n_max {n_max}")
+        tuned = search.better(settings, tuned)
+    if search.score(tuned) is not None:
+        for p_min in (0.2, 0.4, 0.8):
+            settings = {**tuned, "spec_draft_p_min": p_min}
+            search.try_once(settings, "mtp", f"MTP p_min {p_min}")
+            tuned = search.better(settings, tuned)
+    best = search.better(tuned, best)
     if spec_type != "none":
         off = {k: v for k, v in best.items()
                if k != "spec_type" and not k.startswith("spec_draft")}
-        tries.append((off, "MTP off"))
-    on = best if _MTP in spec_type else {**best, "spec_type": _MTP}
-    tries += [({**on, "spec_draft_n_max": n}, f"MTP n_max {n}") for n in (2, 6)]
-    for settings, label in tries:
-        search.try_once(settings, "mtp", label)
-        best = search.better(settings, best)
-    if _MTP in str(best.get("spec_type")):
-        for p_min in (0.2, 0.4, 0.8):
-            settings = {**best, "spec_draft_p_min": p_min}
-            search.try_once(settings, "mtp", f"MTP p_min {p_min}")
-            best = search.better(settings, best)
+        search.try_once(off, "mtp", "MTP off")
+        best = search.better(off, best)
     return best
 
 

@@ -63,8 +63,11 @@ def test_requests_grow_with_the_previous_answer(tmp_path):
     assert result.status == "completed", result.failure_excerpt
     assert [len(body["messages"]) for body in chats] == [1, 3, 5, 7]
     for body in chats:
-        assert set(body) == {"messages", "max_tokens", "seed", "stream"}  # no ignore_eos
-        assert (body["max_tokens"], body["seed"], body["stream"]) == (750, 42, True)
+        # no ignore_eos, and no seed: repeats have to show how much the speed varies
+        assert set(body) == {"messages", "max_tokens", "thinking_budget_tokens", "stream"}
+        assert (body["max_tokens"], body["stream"]) == (1200, True)
+        # Room for code is left in every answer: thinking alone misjudges drafting.
+        assert body["thinking_budget_tokens"] == 900
     for earlier, later in zip(chats, chats[1:]):
         assert later["messages"][:len(earlier["messages"])] == earlier["messages"]
         assert later["messages"][-2] == {"role": "assistant", "content": "here is the change",
@@ -113,6 +116,8 @@ def test_drafts_are_reported_as_an_accept_rate(tmp_path):
      "HTTP 500"),
     ({"chat_stream_error": "out of context"}, "out of context"),
     ({"timings": {"predicted_n": 12}}, "too short"),  # 48 tokens in total
+    ({"timings_list": TURNS, "chat_answer": {"reasoning_content": "still thinking"}},
+     "only thought"),
 ])
 def test_failures_give_no_speed(tmp_path, script, excerpt):
     result, _, rows, _ = _run(tmp_path, script)

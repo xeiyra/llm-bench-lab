@@ -90,7 +90,7 @@ def test_start_new_shows_model_context_options_and_time(tmp_path):
     text = page(env, "/start", model_id=env["model_id"])
     assert "model — 0.0 GB" in text
     assert 'value="40960"' in text and "a token is about three quarters of a word" in text
-    assert "This takes up to about 3.5 hours" in text
+    assert "This takes up to about 4.2 hours" in text
     assert "Start measuring" in text and "/api/experiments/simple" in text
     assert '<details >' in text  # options closed by default
     assert '<option value="q8_0" selected>' in text and '<option value="100" selected>' in text

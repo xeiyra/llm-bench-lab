@@ -585,7 +585,7 @@ def test_simple_running_shows_step_count_time_and_best_so_far(tmp_path):
     assert "<h1>Measuring</h1>" in text
     assert "Step 2 of 6: Trying how the model guesses ahead" in text
     assert "3 measurements done, at most 29." in text
-    assert "At most about 1.7 hours left" in text
+    assert "At most about 2.2 hours left" in text
     assert "Fastest so far" in text and table_row(text, "Time per step")[0].endswith(" s")
     assert "setInterval(watch, 5000)" in text and "/api/experiments/" in text
     assert "Try again" not in text

@@ -6,9 +6,18 @@ carrying the assistant's real previous answer so the server's prompt cache is
 used as in a coding agent's session. No ``ignore_eos``, and no sampling fields
 unless the config sets them, so the server's command-line sampling applies.
 
+Every answer has to reach its code. Guessing ahead (MTP and other drafts) is slow
+on thinking and fast on code, above all where an edit repeats existing code, so a
+conversation of only thinking gives the wrong advice about it. Thinking is
+therefore cut at three quarters of the answer, about its share in real sessions;
+a model that does not think writes code all the way. No ``seed`` either: how many
+drafts are accepted depends on the text, and a fixed seed gives every repeat the
+same text, which hides how much the speed really varies.
+
 The reply fields were verified against the llama.cpp source at commit 3bc92c891:
 streamed deltas are ``content``, ``reasoning_content`` and ``tool_calls``
 (server-chat.cpp; tool calls need ``tools`` in the request, which is not sent),
+``thinking_budget_tokens`` ends the thinking part (server-common.cpp),
 the last chunk carries ``timings`` with ``draft_n``/``draft_n_accepted`` only
 when the server drafted (server-common.cpp), and an error during a stream is a
 ``data: {"error": ...}`` event (server-context.cpp).
@@ -28,7 +37,7 @@ from typing import Any
 import httpx
 
 from . import ModuleOutcome, measurement_row, step_seconds
-from .server_latency import SAMPLING_SEED, _derive_timings
+from .server_latency import _derive_timings
 
 MODULE = "agent_replay"
 
@@ -37,7 +46,8 @@ FIRST_PROMPT_TOKENS = 98_000
 CONTEXT_RESERVE_TOKENS = 8_000  # room for the follow-ups and all answers
 MIN_FIRST_PROMPT_TOKENS = 1_000
 FOLLOW_UP_TOKENS = 500
-MAX_ANSWER_TOKENS = 750
+MAX_ANSWER_TOKENS = 1_200
+MAX_THINKING_TOKENS = 900
 MIN_OUTPUT_TOKENS = 50  # over the whole conversation; less gives no usable speed
 REPETITIONS = 1
 # Reading the first prompt takes a long time on a slow computer.
@@ -53,14 +63,17 @@ SOURCE_SUFFIXES = (".py", ".html", ".sql", ".css", ".json")
 INTRO = ("You are a coding agent working on this project, a local benchmark lab for "
          "llama.cpp. Its source files follow. Read them, then do the task at the end.\n\n")
 TASK = ("\nTask: when a benchmark trial fails, the user should see why in one plain "
-        "sentence. Find where the failure reason and its excerpt are produced, propose "
-        "the change, and show the code.\n")
+        "sentence. Write the Python module that turns a failure reason and its excerpt "
+        "into that sentence. Reply with the complete code only.\n")
+# New code and edits by turns; an edit repeats most of what it was given.
 FOLLOW_UPS = (
-    "Now write tests for that change. Here is the next file you asked for:\n\n",
-    "A reviewer says the new sentence could hide the real error. Change your patch so "
-    "the raw excerpt stays available. More of the code:\n\n",
-    "Last step: describe the change for the changelog and list what it could break. "
-    "For reference:\n\n",
+    "Next, an edit. Add type hints and a short docstring wherever they are missing in the "
+    "code below, and change nothing else. Reply with the complete new version of it, code "
+    "only:\n\n",
+    "Now write pytest tests for the module from your first answer. Reply with the complete "
+    "test file only. More of the project, for its style:\n\n",
+    "One more edit. Rename every variable that has a one-letter name in the code below, and "
+    "change nothing else. Reply with the complete new version of it, code only:\n\n",
 )
 
 
@@ -175,6 +188,7 @@ async def _converse(client: httpx.AsyncClient, base_url: str, files: list[tuple[
     turns: list[dict[str, Any]] = []
     first_ttft = 0.0
     answer: dict[str, str] = {}
+    wrote_code = False
     for turn in range(1 + len(FOLLOW_UPS)):
         if turn:
             text = FOLLOW_UPS[turn - 1]
@@ -182,8 +196,9 @@ async def _converse(client: httpx.AsyncClient, base_url: str, files: list[tuple[
             messages += [answer, {"role": "user", "content": text + source[end:end + take]}]
             end += take
         answer, timings, ttft_ms = await _ask(client, base_url, {
-            "messages": messages, "max_tokens": MAX_ANSWER_TOKENS, "seed": SAMPLING_SEED,
-            "stream": True, **sampling})
+            "messages": messages, "max_tokens": MAX_ANSWER_TOKENS,
+            "thinking_budget_tokens": MAX_THINKING_TOKENS, "stream": True, **sampling})
+        wrote_code = wrote_code or bool(answer["content"].strip())
         if not turn:
             first_ttft = ttft_ms
         turns.append({key: timings[key] for key in TURN_KEYS if key in timings})
@@ -193,6 +208,10 @@ async def _converse(client: httpx.AsyncClient, base_url: str, files: list[tuple[
             f"the answers are too short to measure: {output} output tokens in "
             f"{len(turns)} turns (at least {MIN_OUTPUT_TOKENS} needed); last answer: "
             f"{answer['content'][:200]!r}")
+    if not wrote_code:
+        raise ConversationError(
+            "the model only thought and never wrote an answer, so its speed on code is "
+            "unknown; this llama.cpp build may be too old to limit thinking per request")
     return tokens, first_ttft, turns
 
 
