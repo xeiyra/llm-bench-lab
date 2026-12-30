@@ -44,7 +44,8 @@ class PreconditionFailed(Exception):
 
 def scan_processes(proc_root: str | Path = "/proc") -> list[dict[str, Any]]:
     """Read-only process scan: ``[{pid, cmdline}]`` for every readable process.
-    Skips the app's own pid and unreadable/gone pids."""
+    Skips the app's own pid, the processes it started and unreadable/gone pids.
+    The parent pid decides: a new child runs before the runner has listed it."""
     out: list[dict[str, Any]] = []
     root = Path(proc_root)
     for entry in sorted(root.iterdir()):
@@ -58,9 +59,17 @@ def scan_processes(proc_root: str | Path = "/proc") -> list[dict[str, Any]]:
         except OSError:
             continue
         cmdline = raw.decode("utf-8", "replace").replace("\x00", " ").strip()
-        if cmdline:
+        if cmdline and _parent_pid(entry) != os.getpid():
             out.append({"pid": pid, "cmdline": cmdline})
     return out
+
+
+def _parent_pid(entry: Path) -> int | None:
+    try:
+        # "pid (name) state ppid ...": the name can hold spaces and brackets.
+        return int((entry / "stat").read_text("utf-8", "replace").rpartition(")")[2].split()[1])
+    except (OSError, IndexError, ValueError):
+        return None
 
 
 def _basenames(cmdline: str) -> list[str]:

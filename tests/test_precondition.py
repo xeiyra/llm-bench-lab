@@ -5,6 +5,7 @@ nothing is launched and nothing is ever killed — the resident llama-swap
 (PID 178469) / llama-server (PID 178580) on the real box are exactly what this
 guards against, and tests use fake process files instead."""
 
+import os
 from pathlib import Path
 
 from fakes import make_fake_proc_root
@@ -33,6 +34,18 @@ def test_scan_processes_reads_fake_proc_root(tmp_path):
     assert set(by_pid) == {4242, 4300}
     assert by_pid[4242].startswith("/usr/bin/llama-swap")
     assert "llama-server" in by_pid[4300]
+
+
+def test_scan_processes_skips_children_of_the_app(tmp_path):
+    # Live-found: the watchdog saw the app's new llama-server before the runner
+    # had listed its pid, and halted the queue.
+    root = make_fake_proc_root(tmp_path / "proc", processes={
+        4300: "llama-server -m own.gguf",
+        4400: "llama-server -m foreign.gguf",
+    })
+    (root / "4300" / "stat").write_text(f"4300 (llama (x) server) S {os.getpid()} 1 1")
+    (root / "4400" / "stat").write_text("4400 (llama-server) S 1 1 1")
+    assert [p["pid"] for p in scan_processes(root)] == [4400]
 
 
 def test_detect_holders_flags_swap_and_foreign_tools_but_not_own_children():
