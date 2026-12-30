@@ -58,6 +58,8 @@ def patch_machine_detection(monkeypatch):
     monkeypatch.setattr(machines_api, "detect_machine", fake)
     monkeypatch.setattr(machine_service, "detect_machine", fake)
     monkeypatch.setattr(ui_module, "detect_machine", fake)
+    # Build detection reads the processor name separately, to spot the iGPU.
+    monkeypatch.setattr(machine_service, "read_cpu_model", lambda: FAKE_MACHINE["cpu"])
 
 
 def test_machines_post_get_roundtrip(tmp_path, monkeypatch):
