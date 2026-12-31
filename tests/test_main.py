@@ -104,6 +104,7 @@ def test_refuse_under_supervisor_raises_when_not_uvicorn(monkeypatch):
         main_module._refuse_under_supervisor(refusal)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="process groups; see test_hostos.py")
 def test_refuse_under_supervisor_kills_group_under_uvicorn(monkeypatch):
     calls: list[tuple[int, int]] = []
     monkeypatch.setattr(main_module, "_under_uvicorn_supervisor", lambda: True)

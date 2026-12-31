@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from lbl import llamacpp
 from lbl.config import Config
+from lbl.core import hostos
 from lbl.db.repo import get_build, get_experiment, get_model, list_trials
 from lbl.main import create_app
 from lbl.runner import lifecycle, local
@@ -174,7 +175,7 @@ def test_start_current_shows_the_entry_with_its_own_context(tmp_path):
     ("{server} -m {model} -c 16384 --device ROCm0,ROCm1", "cannot measure"),
     ("{server} -m {model} -c 16384 --device none", "runs without the graphics card"),
     ("{server} -m {model} -c 16384 -b", "missing its value"),
-    ("{server} -m {model} -c 16384 'unbalanced", "cannot be read"),
+    ('{server} -m {model} -c 16384 "unbalanced', "cannot be read"),
 ])
 def test_start_current_says_why_an_entry_cannot_be_measured(tmp_path, cmd, text):
     env = make_env(tmp_path, cmd=cmd)
@@ -233,7 +234,7 @@ def test_unknown_arguments_reach_the_measured_command(tmp_path, monkeypatch):
     monkeypatch.setattr(local, "SAMPLE_FLUSH_INTERVAL_S", 0.01)
     env = make_env(tmp_path, moe=False, cmd=(
         "{server} -m {model} --port ${PORT} -c 16384 --temp 0.7 --no-mmap "
-        "-ot 'a b=CPU' --api-key not-a-real-key --host 0.0.0.0 --metrics"))
+        "-ot \"a b=CPU\" --api-key not-a-real-key --host 0.0.0.0 --metrics"))
     env["server_script"].write_text('{"timings": {"prompt_n": 100, "prompt_ms": 100.0, '
                                     '"predicted_n": 100, "predicted_ms": 1000.0}}')
     create(env, question="current", quick=True)
@@ -257,7 +258,7 @@ def test_unknown_arguments_reach_the_measured_command(tmp_path, monkeypatch):
     assert experiment["strategy"]["verdict"]["kind"] == "keep", trials[0]["failure_excerpt"]
     command = next(line for line in trials[0]["command_lines"]
                    if "llama-server" in line)
-    assert "--temp 0.7 --no-mmap -ot 'a b=CPU'" in command
+    assert f"--temp 0.7 --no-mmap -ot {hostos.quote_arg('a b=CPU')}" in command
     assert command.count("--metrics") == 1 and command.count("--host") == 1
     assert "not-a-real-key" not in command and "0.0.0.0" not in command
 

@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from fakes import SHARD_META, SHARD_TENSORS, write_gguf
+from lbl.core import hostos
 from lbl.db import connect
 from lbl.db.repo import get_setting, get_trial
 from m2_support import attach_scanned_model, make_runner, run_trial_sync, seed_env
@@ -193,9 +194,4 @@ def test_cancel_running_server_trial_yields_cancelled(tmp_path):
 
 
 def _assert_dead(pid: int) -> None:
-    import os
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return
-    raise AssertionError(f"pid {pid} still alive (orphan)")
+    assert not hostos.pid_alive(pid), f"pid {pid} still alive (orphan)"

@@ -26,11 +26,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shlex
 import statistics
 from pathlib import Path
 from typing import Any, Iterable
 
+from .core import hostos
 from .core.capability import CANONICAL_FLAGS, TOOLS
 from .pins import BENCH_DEPTHS, N_GEN, N_PROMPT, REPETITIONS
 
@@ -316,7 +316,7 @@ def build_server_command(config: dict[str, Any], build: dict[str, Any], *,
 
 def shell_command(argv: Iterable[str]) -> str:
     """Shell-quoted one-liner for command_lines and the M4 export."""
-    return shlex.join([str(part) for part in argv])
+    return hostos.join_command(str(part) for part in argv)
 
 
 # ------------------------------------------------------------------ environment
@@ -327,10 +327,11 @@ ENV_ALLOW_PREFIXES = ("HSA_", "HIP_", "GGML_", "LLAMA_ARG_")
 
 def capture_env(environ: dict[str, str] | None = None, *, lib_dir: str | Path,
                 chat_template_file: str | Path | None = None) -> dict[str, Any]:
-    """Recorded env snapshot: the LD_LIBRARY_PATH used, allowlisted runtime vars
+    """Recorded env snapshot: the LD_LIBRARY_PATH used (none on
+    Windows), allowlisted runtime vars
     and the chat-template hash. PATH is deliberately absent (exec-only need)."""
     environ = os.environ if environ is None else environ
-    snapshot: dict[str, Any] = {"LD_LIBRARY_PATH": str(lib_dir)}
+    snapshot: dict[str, Any] = dict(hostos.library_env(lib_dir))
     for key in sorted(environ):
         if key.startswith(ENV_ALLOW_PREFIXES):
             snapshot[key] = environ[key]
@@ -349,7 +350,9 @@ def exec_env(environ: dict[str, str] | None = None, *, lib_dir: str | Path) -> d
     """Environment a child is launched with: allowlist + the LD_LIBRARY_PATH the
     build requires + PATH (subprocess shebangs need it; it is not snapshotted)."""
     environ = os.environ if environ is None else environ
-    env = {"LD_LIBRARY_PATH": str(lib_dir)}
+    env = hostos.library_env(lib_dir)
+    if hostos.IS_WINDOWS:
+        env.update({key: environ[key] for key in hostos.WINDOWS_ENV if key in environ})
     if "PATH" in environ:
         env["PATH"] = environ["PATH"]
     for key, value in environ.items():

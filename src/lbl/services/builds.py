@@ -26,11 +26,18 @@ from .models import scan_roots
 _BACKEND_NEEDLES = (("libggml-hip", "rocm"), ("libggml-cuda", "cuda"), ("libggml-vulkan", "vulkan"))
 
 
+def _library_names(folder: Path) -> set[str]:
+    """The ggml libraries in a folder, by their Linux names (Windows has no
+    "lib" in front)."""
+    return ({p.name for p in Path(folder).glob("libggml-*.so*")}
+            | {f"lib{p.name}" for p in Path(folder).glob("ggml-*.dll")})
+
+
 def detect_backend(bin_dir: Path, lib_dir: Path) -> str | None:
-    """Primary backend from libggml-*.so presence: rocm > cuda > vulkan > cpu."""
-    names: set[str] = {p.name for p in Path(bin_dir).glob("libggml-*.so*")}
+    """Primary backend from the ggml libraries present: rocm > cuda > vulkan > cpu."""
+    names = _library_names(bin_dir)
     if Path(lib_dir) != Path(bin_dir):
-        names |= {p.name for p in Path(lib_dir).glob("libggml-*.so*")}
+        names |= _library_names(lib_dir)
     joined = " ".join(names)
     for needle, backend in _BACKEND_NEEDLES:
         if needle in joined:

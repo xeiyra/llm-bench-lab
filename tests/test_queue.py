@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from lbl.core import hostos
 from lbl.db import connect
 from lbl.db.repo import (
     create_experiment,
@@ -462,9 +463,10 @@ def test_lock_released_when_holder_process_dies(tmp_path):
     # app never wedges the queue (SPEC 5.4).
     lock_path = tmp_path / "gpu.lock"
     code = (
-        "import fcntl, os, time\n"
+        "import os, time\n"
+        "from lbl.core import hostos\n"
         f"fd = os.open({str(lock_path)!r}, os.O_RDWR | os.O_CREAT)\n"
-        "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+        "hostos.lock_file(fd, blocking=True)\n"
         "time.sleep(30)\n"
     )
     proc = subprocess.Popen([sys.executable, "-c", code])
@@ -576,9 +578,7 @@ def test_stale_pidfile_unlinked_never_killed(tmp_path):
 
 def _dead_pid() -> int:
     for pid in range(999999, 900000, -1):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not hostos.pid_alive(pid):
             return pid
     raise RuntimeError("no dead pid found")
 

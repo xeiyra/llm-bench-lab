@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from fakes import SHARD_META, SHARD_TENSORS, write_gguf
+from lbl.core import hostos
 from lbl.db import connect
 from lbl.db.repo import get_trial, insert_trial, list_measurements, list_resource_samples
 from lbl.runner.base import _Context
@@ -100,7 +101,7 @@ def test_bench_trial_completes_with_measurements(tmp_path):
         assert trial["exit_codes"] == {"bench": 0}
         # env snapshot: allowlisted only, build commit + kernel, never PATH
         snapshot = trial["env_snapshot"]
-        assert snapshot["LD_LIBRARY_PATH"] == str(env["build_root"] / "bin")
+        assert hostos.library_env(env["build_root"] / "bin").items() <= snapshot.items()
         assert snapshot["build_commit"] == "451ada150"
         assert "kernel" in snapshot
         assert "PATH" not in snapshot
@@ -110,7 +111,7 @@ def test_bench_trial_completes_with_measurements(tmp_path):
         # command line recorded with the bench output/depth params
         assert len(trial["command_lines"]) == 1
         assert "-o jsonl" in trial["command_lines"][0]
-        assert "-d 0,4096,16384,32768" in trial["command_lines"][0]
+        assert f"-d {hostos.quote_arg('0,4096,16384,32768')}" in trial["command_lines"][0]
         # measurements: 4 depths x pp/tg, raw samples
         measurements = list_measurements(conn, env["trial_id"])
         assert len(measurements) == 8

@@ -70,7 +70,7 @@ Results:
 | `model_roots` | `LBL_MODEL_ROOTS` (comma list) | `["~/models"]` |
 | `default_build` | `LBL_DEFAULT_BUILD` | automatic: the newest build that sees a graphics card |
 | `default_devices` | `LBL_DEFAULT_DEVICES` (comma list) | automatic: the build's first graphics card that is not part of the processor |
-| `gpu_device_id` | `LBL_GPU_DEVICE_ID` | automatic: the AMD card with the most memory (at least 2 GiB); none when an NVIDIA card is present |
+| `gpu_device_id` | `LBL_GPU_DEVICE_ID` | automatic: the AMD card with the most memory (at least 2 GiB), or the NVIDIA card with the most memory when an NVIDIA card is present. Only an AMD card can be set here |
 | `llamaswap_config` | `LBL_LLAMASWAP_CONFIG` | none; only read, never changed |
 | `vram_reserve_mb` | `LBL_VRAM_RESERVE_MB` | `512` |
 | `ram_reserve_mb` | `LBL_RAM_RESERVE_MB` | `6144` |
@@ -93,7 +93,7 @@ Results:
 
 ## Graphics cards
 
-llama.cpp decides which cards can be used; the app reads its `--list-devices`. Memory, temperature, power and clock readings come from the AMD driver's files under `/sys/class/drm` only. With no readings, a search judges memory by its estimate, and the check that graphics memory was freed after a trial is skipped.
+llama.cpp decides which cards can be used; the app reads its `--list-devices`. Memory, temperature, power and clock readings come from the AMD driver's files under `/sys/class/drm` (Linux only) or, for NVIDIA cards, from the driver's NVML library (Linux and Windows). There are no readings for other cards, or for AMD cards on Windows. With no readings, a search judges memory by its estimate, and the check that graphics memory was freed after a trial is skipped.
 
 ## Tests
 

@@ -32,6 +32,7 @@ from typing import Any, Callable
 
 from .. import gate, llamacpp
 from ..config import Config
+from ..core import hostos
 from ..db import connect
 from ..db.repo import (
     artifacts_log_path,
@@ -49,7 +50,12 @@ from . import preflight as preflight_mod
 from .base import EventCallback, TrialResult, _Context, _StageOutcome, utcnow
 from .failure import _StderrDigest, classify_failure
 from .gpu_lock import GpuLock
-from .telemetry import AmdSysfsTelemetry, ProcRamSource, TelemetrySampler, child_tree_memory
+from .telemetry import (
+    ProcRamSource,
+    TelemetrySampler,
+    child_tree_memory,
+    default_gpu_telemetry,
+)
 from .triallog import MB, _CappedWriter, _TrialLog
 
 LOG_BATCH_INTERVAL_S = 0.5
@@ -59,7 +65,8 @@ SAMPLE_FLUSH_INTERVAL_S = 5.0
 class LocalRunner:
     """Runs trials locally under the GPU lock. Injectables (telemetry sources,
     process scan, free-MiB source, child-memory walk) keep tests offline and
-    hermetic (plan-m2 decisions); production uses the AMD sysfs/proc impls."""
+    hermetic (plan-m2 decisions); production uses the AMD sysfs or
+    NVIDIA driver readings and /proc (or its Windows counterpart)."""
 
     def __init__(self, config: Config, db_path: str | Path, *,
                  gpu_lock: GpuLock | None = None, gpu_telemetry: Any = None,
@@ -70,7 +77,8 @@ class LocalRunner:
         self.db_path = Path(db_path)
         self.gpu_lock = gpu_lock or GpuLock(Path(config.data_dir) / "gpu.lock")
         self.gpu_telemetry = (gpu_telemetry if gpu_telemetry is not None
-                              else AmdSysfsTelemetry(config.sysfs_root, config.gpu_device_id))
+                              else default_gpu_telemetry(config.sysfs_root,
+                                                         config.gpu_device_id))
         self.ram_source = ram_source if ram_source is not None else ProcRamSource(config.proc_root)
         self.process_scan = process_scan or (lambda: preflight_mod.scan_processes(config.proc_root))
         self.free_mb_source = free_mb_source
@@ -499,7 +507,8 @@ class LocalRunner:
 
             proc = await asyncio.create_subprocess_exec(
                 *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                stdin=asyncio.subprocess.DEVNULL, env=env, start_new_session=True)
+                stdin=asyncio.subprocess.DEVNULL, env=env,
+                **hostos.new_group_kwargs())
             for ctx in contexts:
                 self._children[ctx.trial_id] = proc
                 self._update(conn, ctx, {"status": "running", "started_at": utcnow()})

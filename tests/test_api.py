@@ -180,7 +180,7 @@ def test_builds_post_single_and_errors(tmp_path):
     assert client.post("/api/builds", json={"root_dir": "/no/such/dir"}).status_code == 400
 
 
-def test_models_scan_and_hash_roundtrip(tmp_path):
+def test_models_scan_and_hash_roundtrip(tmp_path, needs_links):
     model_dir = make_synthetic_model_dir(tmp_path / "models" / "testmodel-Q2_K_XL")
     client = make_client(tmp_path)
 
@@ -328,7 +328,7 @@ def test_delete_optuna_study_guarded(tmp_path):
         conn.close()
 
 
-def test_ui_pages_render_with_data(tmp_path, monkeypatch):
+def test_ui_pages_render_with_data(tmp_path, monkeypatch, needs_links):
     patch_machine_detection(monkeypatch)
     engines = tmp_path / "engines"
     make_stub_build(engines / "build-foo", layout="bin")

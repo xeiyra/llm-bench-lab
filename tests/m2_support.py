@@ -15,6 +15,7 @@ from typing import Any
 
 from fakes import make_fake_build, make_synthetic_model_dir
 from lbl.config import Config
+from lbl.core import hostos
 from lbl.core.capability import CANONICAL_FLAGS, TOOLS
 from lbl.db import bootstrap, connect
 from lbl.db.repo import (
@@ -99,9 +100,9 @@ def seed_build(conn, root: Path, *, label: str = "fake-build",
         "root_dir": str(root),
         "bin_dir": str(bin_dir),
         "lib_dir": str(bin_dir),
-        "server_path": str(bin_dir / "llama-server"),
-        "bench_path": str(bin_dir / "llama-bench"),
-        "perplexity_path": str(bin_dir / "llama-perplexity"),
+        "server_path": str(bin_dir / hostos.program_file("llama-server")),
+        "bench_path": str(bin_dir / hostos.program_file("llama-bench")),
+        "perplexity_path": str(bin_dir / hostos.program_file("llama-perplexity")),
         "git_commit": "451ada150",
         "backend": "rocm",
         "version_string": "1.2.0-dev (build 13385, commit 451ada150)",

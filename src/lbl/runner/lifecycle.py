@@ -14,8 +14,6 @@ module, so the dependency stays one-way: local -> lifecycle.
 from __future__ import annotations
 
 import asyncio
-import os
-import signal
 import socket
 import time
 from importlib import import_module
@@ -35,6 +33,7 @@ from ..benchmarks import (
     telemetry_values,
 )
 from ..config import Config
+from ..core import hostos
 from ..db import connect
 from ..db.repo import RESOURCE_SAMPLE_CAP, list_resource_samples, set_setting, update_trial
 from ..optimizer.pruning import effective_constraints, violated_constraints
@@ -66,32 +65,13 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def _signal_group(pid: int, sig: signal.Signals) -> None:
-    """Signal the child's process group (children are started in their own
-    session, so pgid == leader pid). Foreign processes are never signalled."""
-    try:
-        os.killpg(pid, sig)
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
-
-
 def escalate_kill(proc: asyncio.subprocess.Process, grace_s: float) -> None:
-    _signal_group(proc.pid, signal.SIGTERM)
+    hostos.stop_group(proc.pid, force=False)
     deadline = time.monotonic() + grace_s
-    while time.monotonic() < deadline and _pid_alive(proc.pid):
+    while time.monotonic() < deadline and hostos.pid_alive(proc.pid):
         time.sleep(0.05)
-    if _pid_alive(proc.pid):
-        _signal_group(proc.pid, signal.SIGKILL)
+    if hostos.pid_alive(proc.pid):
+        hostos.stop_group(proc.pid, force=True)
 
 
 
@@ -120,7 +100,7 @@ async def launch(trial_id: int, argv: list[str], env: dict[str, str],
         stderr=asyncio.subprocess.PIPE,
         stdin=asyncio.subprocess.DEVNULL,
         env=env,
-        start_new_session=True,
+        **hostos.new_group_kwargs(),
     )
     children[trial_id] = proc
     return proc
@@ -164,7 +144,7 @@ async def wait_healthy(proc: asyncio.subprocess.Process, port: int,
     deadline = time.monotonic() + timeout_s
     async with httpx.AsyncClient(timeout=HEALTH_PROBE_TIMEOUT_S) as client:
         while time.monotonic() < deadline:
-            if proc.returncode is not None or not _pid_alive(proc.pid):
+            if proc.returncode is not None or not hostos.pid_alive(proc.pid):
                 return False, "early-exit"
             try:
                 response = await client.get(f"http://127.0.0.1:{port}/health")
@@ -181,13 +161,13 @@ async def terminate_group(proc: asyncio.subprocess.Process,
                           grace_s: float) -> tuple[int | None, bool]:
     """SIGTERM, then SIGKILL after the grace period. Returns (exit_code,
     needed_sigkill); exit_code None when the group could not be reaped."""
-    _signal_group(proc.pid, signal.SIGTERM)
+    hostos.stop_group(proc.pid, force=False)
     try:
         exit_code = await asyncio.wait_for(proc.wait(),
                                            timeout=grace_s)
         return exit_code, False
     except asyncio.TimeoutError:
-        _signal_group(proc.pid, signal.SIGKILL)
+        hostos.stop_group(proc.pid, force=True)
         try:
             return await asyncio.wait_for(proc.wait(), timeout=TEARDOWN_WAIT_S), True
         except asyncio.TimeoutError:
@@ -199,7 +179,7 @@ async def ensure_group_dead(children: dict[int, asyncio.subprocess.Process], tri
     proc = children.pop(trial_id, None)
     if proc is None or proc.returncode is not None:
         return
-    _signal_group(proc.pid, signal.SIGKILL)
+    hostos.stop_group(proc.pid, force=True)
     try:
         await asyncio.wait_for(proc.wait(), timeout=TEARDOWN_WAIT_S)
     except asyncio.TimeoutError:

@@ -20,6 +20,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
+from ..core import hostos
 from ..core.capability import TIMEOUT_S
 
 # Minimum free VRAM (MiB) on the selected device for a trial to start.
@@ -48,6 +49,8 @@ def scan_processes(proc_root: str | Path = "/proc") -> list[dict[str, Any]]:
     The parent pid decides: a new child runs before the runner has listed it."""
     out: list[dict[str, Any]] = []
     root = Path(proc_root)
+    if hostos.lacks_proc(root):
+        return hostos.list_processes((SWAP_NAME, *FOREIGN_TOOLS))
     for entry in sorted(root.iterdir()):
         if not entry.name.isdigit():
             continue
@@ -85,7 +88,7 @@ def detect_holders(procs: list[dict[str, Any]], own_pids: set[int] | None = None
     own_pids = own_pids or set()
     offenders: list[dict[str, Any]] = []
     for proc in procs:
-        names = _basenames(proc["cmdline"])[:1]
+        names = [proc["name"]] if "name" in proc else _basenames(proc["cmdline"])[:1]
         if SWAP_NAME in names:
             offenders.append({**proc, "kind": SWAP_NAME})
         elif proc["pid"] not in own_pids and any(n in FOREIGN_TOOLS for n in names):
@@ -114,7 +117,7 @@ def default_free_mb_source(build: dict[str, Any], device: str,
     env = None
     lib_dir = build.get("lib_dir")
     if lib_dir:
-        env = {**os.environ, "LD_LIBRARY_PATH": str(lib_dir)}
+        env = {**os.environ, **hostos.library_env(lib_dir)}
     try:
         done = subprocess.run(
             [str(bench_path), "--list-devices"],

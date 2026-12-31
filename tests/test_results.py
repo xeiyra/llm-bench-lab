@@ -15,7 +15,6 @@ terminal (failed) trials — the test worker can never race those.
 import asyncio
 import html
 import re
-import shlex
 from pathlib import Path
 
 import pytest
@@ -23,6 +22,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from lbl.config import Config
+from lbl.core import hostos
 from lbl.db import connect
 from lbl.db.repo import (
     create_experiment,
@@ -485,7 +485,8 @@ def test_simple_use_these_settings(tmp_path):
     assert table_row(text, "Free graphics memory (VRAM)") == ["2.0 GB", "2.0 GB"]
     assert table_row(text, "Free memory (RAM)") == ["7.8 GB", "7.8 GB"]
     command = block(text, "command-text")
-    assert command.startswith("LD_LIBRARY_PATH=") and "--n-cpu-moe 5" in command
+    assert command.startswith("LD_LIBRARY_PATH=") != hostos.IS_WINDOWS
+    assert "--n-cpu-moe 5" in command
     assert "-dev ROCm0" in command and command.endswith("--port 8080")
     assert "Copy command" in text
     # No llama-swap: no entry, and nothing that suggests one.
@@ -500,7 +501,10 @@ def test_simple_new_model_with_llamaswap_gets_a_new_entry_block(tmp_path):
     entry = yaml.safe_load("models:\n" + block(text, "entry-text"))["models"]
     (only,) = entry.values()
     assert "--port ${PORT}" in only["cmd"] and "--n-cpu-moe 5" in only["cmd"]
-    assert only["env"][0].startswith("LD_LIBRARY_PATH=")
+    if hostos.IS_WINDOWS:
+        assert "env" not in only
+    else:
+        assert only["env"][0].startswith("LD_LIBRARY_PATH=")
 
 
 def test_simple_switch_with_the_current_entry_changed(tmp_path):
@@ -520,7 +524,7 @@ def test_simple_switch_with_the_current_entry_changed(tmp_path):
     old = split_command(expand_cmd(yaml.safe_load(before)["models"]["daily"],
                                    yaml.safe_load(before)))["tokens"]
     # Only the changed settings differ; unknown arguments are all still there.
-    assert [(a, b) for a, b in zip(old, shlex.split(entry["cmd"]), strict=True) if a != b] == [
+    assert [(a, b) for a, b in zip(old, hostos.split_command_line(entry["cmd"]), strict=True) if a != b] == [
         ("1024", "512"), ("1024", "512"), ("2", "5")]
     for kept in ("--temp", "--no-mmap", "-ot", "--alias", "--api-key", "not-a-real-key"):
         assert kept in new
@@ -632,7 +636,7 @@ def test_simple_says_when_the_entry_changed_or_left(tmp_path):
     env["swap_file"].write_text("models:\n  other:\n    cmd: llama-server\n")
     gone = simple_page(env)
     assert "can no longer be read" in gone and "--temp 0.7" in block(gone, "command-text")
-    env["swap_file"].write_text("models:\n  daily:\n    cmd: llama-server 'unbalanced\n")
+    env["swap_file"].write_text("models:\n  daily:\n    cmd: llama-server \"unbalanced\n")
     assert "can no longer be read" in simple_page(env)
 
 

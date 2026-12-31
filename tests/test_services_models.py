@@ -3,6 +3,7 @@ symlinked ngram tables, provided hashes, lazy sha256 (plan-m1 deliverables 3, 8)
 """
 
 import hashlib
+import os
 
 import pytest
 
@@ -16,6 +17,7 @@ from fakes import (
     make_synthetic_model_dir,
     write_gguf,
 )
+from lbl.core import hostos
 from lbl.core.model_facts import extract_facts
 from lbl.gguf import read_gguf
 from lbl.services.models import (
@@ -172,7 +174,7 @@ def test_parse_sha256sums():
     assert parsed == {"one.gguf": digest_a, "two.gguf": digest_b}
 
 
-def test_scan_model_dir_symlinked_ngram_not_a_shard(tmp_path):
+def test_scan_model_dir_symlinked_ngram_not_a_shard(tmp_path, needs_links):
     model_dir = make_synthetic_model_dir(tmp_path / "testmodel-Q2_K_XL")
 
     row = scan_model_dir(model_dir)
@@ -206,6 +208,29 @@ def test_scan_model_dir_symlinked_ngram_not_a_shard(tmp_path):
     assert kinds["mmproj"]["sha256"] == provided["mmproj.gguf"]
     # tokenizer arrays never land in the stored metadata
     assert not any(k.startswith("tokenizer.") for k in row["metadata"]["gguf_meta"])
+
+
+def test_provided_hash_of_a_file_in_a_subfolder(tmp_path):
+    # SHA256SUMS uses / on every system; os.path.relpath gives \\ on Windows.
+    digest = "a" * 64
+    row = {"path": str(tmp_path), "shard_paths": [str(tmp_path / "sub" / "m.gguf")],
+           "metadata": {"provided_hashes": {"sub/m.gguf": digest}}}
+    assert resolve_sha256(row) == (digest, "provided")
+
+
+@pytest.mark.skipif(not hostos.IS_WINDOWS, reason="only Windows has drives")
+def test_scan_survives_a_link_to_another_drive(tmp_path, monkeypatch):
+    model_dir = make_synthetic_model_dir(tmp_path / "m", with_sums=False)
+    real_file = str(model_dir / "mmproj.gguf")
+    other = "B:" if not real_file.upper().startswith("B:") else "A:"
+    relpath = os.path.relpath
+
+    def elsewhere(path, start):
+        return relpath(other + "\\x.gguf" if str(path).endswith("mmproj.gguf") else path, start)
+
+    monkeypatch.setattr(os.path, "relpath", elsewhere)
+    row = scan_model_dir(model_dir)
+    assert [s["sha256"] for s in row["sidecar_files"] if s["kind"] == "mmproj"] == [None]
 
 
 def test_scan_model_dir_without_sums(tmp_path):

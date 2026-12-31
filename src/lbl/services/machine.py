@@ -17,7 +17,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from ..core import hostos, meminfo
 from ..core.meminfo import DRM_ROOT, parse_meminfo
+from ..core.nvml import NvmlCard
 
 CPUINFO_PATH = "/proc/cpuinfo"
 MEMINFO_PATH = "/proc/meminfo"
@@ -31,6 +33,8 @@ LSPCI_TIMEOUT_S = 10
 
 
 def read_meminfo() -> dict[str, int]:
+    if hostos.lacks_proc(Path(MEMINFO_PATH).parent):
+        return hostos.meminfo()
     with open(MEMINFO_PATH, encoding="utf-8") as fh:
         return parse_meminfo(fh.read())
 
@@ -55,15 +59,15 @@ def read_cpu_model() -> str | None:
             model, _cores = parse_cpuinfo(fh.read())
         return model
     except OSError:
-        return None
+        return hostos.cpu_model() if hostos.lacks_proc(Path(CPUINFO_PATH).parent) else None
 
 
 def read_distribution() -> str | None:
-    """PRETTY_NAME from /etc/os-release, else None."""
+    """PRETTY_NAME from /etc/os-release, "Windows 11" and the like, else None."""
     try:
         text = Path(OS_RELEASE_PATH).read_text(encoding="utf-8")
     except OSError:
-        return None
+        return f"Windows {platform.release()}" if hostos.IS_WINDOWS else None
     for line in text.splitlines():
         if line.startswith("PRETTY_NAME="):
             return line.split("=", 1)[1].strip().strip('"')
@@ -141,7 +145,7 @@ def detect_machine(drm_root: str | Path | None = None) -> dict[str, Any]:
         with open(CPUINFO_PATH, encoding="utf-8") as fh:
             model, cores = parse_cpuinfo(fh.read())
     except OSError:
-        pass
+        model = read_cpu_model()
     if cores is None:
         cores = os.cpu_count()
 
@@ -164,6 +168,13 @@ def detect_machine(drm_root: str | Path | None = None) -> dict[str, Any]:
     gpu_name = None
     if primary is not None:
         gpu_name = gpu_name_from_lspci(primary["vendor"], primary["device"])
+    elif str(drm_root if drm_root is not None else DRM_ROOT) == meminfo.DRM_ROOT:
+        # sysfs has no memory size for NVIDIA cards, and Windows has no sysfs.
+        nvidia = NvmlCard.open()
+        if nvidia is not None:
+            primary = {"vendor": "0x10de", **nvidia.facts()}
+            gpu_name = primary["name"]
+            igpus = [c for c in igpus if c["pci_id"] != primary["pci_id"]]
 
     driver_info: dict[str, Any] = {
         "gpu_vendor": primary["vendor"] if primary else None,
@@ -183,7 +194,8 @@ def detect_machine(drm_root: str | Path | None = None) -> dict[str, Any]:
         "cpu_cores": cores,
         "gpu_name": gpu_name,
         "gpu_pci_id": primary["pci_id"] if primary else None,
-        "vram_mb": primary["vram_bytes"] // (1024 * 1024) if primary else None,
+        "vram_mb": (primary["vram_bytes"] // (1024 * 1024)
+                    if primary and primary["vram_bytes"] else None),
         "ram_mb": ram_mb,
         "swap_mb": swap_mb,
         "os": distribution,

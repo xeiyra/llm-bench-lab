@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from fakes import MEMINFO_FIXTURE
+from lbl.core import hostos
 from lbl.db import connect
 from lbl.db.repo import (
     create_experiment,
@@ -416,10 +417,11 @@ def test_presets_endpoint_and_create_valid_experiments(tmp_path):
 
 # ------------------------------------------------------------- export (A6)
 
-def test_export_endpoint_formats(tmp_path):
+def test_export_endpoint_formats(tmp_path, monkeypatch):
     env = seed_env(tmp_path)
     client = make_client(env)
     trial_id = env["trial_id"]
+    monkeypatch.setattr(hostos, "IS_WINDOWS", False)  # the export as on Linux
 
     shell = client.get(f"/api/trials/{trial_id}/export", params={"format": "shell"})
     assert shell.status_code == 200
