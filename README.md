@@ -5,7 +5,7 @@ llm-bench-lab finds fast settings for running a language model with llama.cpp on
 ## What you need
 
 - Linux or Windows. It does not run on macOS.
-- A graphics card. It has been used with an AMD card (ROCm) on Linux. NVIDIA and Intel cards should work through llama.cpp but have not been tried. It cannot measure without a graphics card, or with only the graphics built into the processor.
+- A graphics card. It has been used with an AMD card (ROCm) on Linux and an NVIDIA card on Windows. NVIDIA cards on Linux and Intel cards should work through llama.cpp but have not been tried. It cannot measure without a graphics card, or with only the graphics built into the processor.
 - [llama.cpp](https://github.com/ggml-org/llama.cpp), built for your graphics card, with `llama-server` and `llama-bench`.
 - At least one model file (`.gguf`).
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which gets Python and the packages.
