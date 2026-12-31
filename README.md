@@ -4,13 +4,13 @@ llm-bench-lab finds fast settings for running a language model with llama.cpp on
 
 ## What you need
 
-- Linux. It does not run on Windows or macOS.
-- A graphics card. It has been used with an AMD card (ROCm). NVIDIA and Intel cards should work through llama.cpp but have not been tried. It cannot measure without a graphics card, or with only the graphics built into the processor.
+- Linux or Windows. It does not run on macOS.
+- A graphics card. It has been used with an AMD card (ROCm) on Linux. NVIDIA and Intel cards should work through llama.cpp but have not been tried. It cannot measure without a graphics card, or with only the graphics built into the processor.
 - [llama.cpp](https://github.com/ggml-org/llama.cpp), built for your graphics card, with `llama-server` and `llama-bench`.
 - At least one model file (`.gguf`).
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which gets Python and the packages.
 
-On NVIDIA and Intel cards the app cannot read how much graphics memory a run used, or the card's temperature and power. It relies on its own estimate of what fits, and results show no free graphics memory.
+On Intel cards, and on AMD cards under Windows, the app cannot read how much graphics memory a run used, or the card's temperature and power. It relies on its own estimate of what fits, and results show no free graphics memory.
 
 ## Install
 
@@ -29,6 +29,18 @@ To install without questions:
 ```sh
 ./install.sh --llama ~/llama.cpp --models ~/models
 ```
+
+### On Windows
+
+You need the llama.cpp programs for Windows, for example from the [llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases): unpack the zip for your graphics card into a folder of its own (for NVIDIA cards, the matching `cudart` zip into the same folder). LM Studio's copy will not do, because it has no `llama-bench`.
+
+In PowerShell, in the `llm-bench-lab` folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+It asks the same questions and writes the same `config.toml`. Where this page says `./start.sh` or `./uninstall.sh`, run `start.ps1` or `uninstall.ps1` in the same way. Commands and exports in the results are written for PowerShell.
 
 ## First use
 

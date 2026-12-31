@@ -172,7 +172,7 @@ def test_parse_sha256sums():
     assert parsed == {"one.gguf": digest_a, "two.gguf": digest_b}
 
 
-def test_scan_model_dir_symlinked_ngram_not_a_shard(tmp_path):
+def test_scan_model_dir_symlinked_ngram_not_a_shard(tmp_path, needs_links):
     model_dir = make_synthetic_model_dir(tmp_path / "testmodel-Q2_K_XL")
 
     row = scan_model_dir(model_dir)

@@ -1,6 +1,7 @@
-"""GPU lock (SPEC §5.4): flock on ``data/gpu.lock``, held for a trial's duration.
+"""GPU lock (SPEC §5.4): a file lock on ``data/gpu.lock``, held for a
+trial's duration (flock; its Windows counterpart is in ``core/hostos.py``).
 
-flock releases automatically when the holding process dies, so a crashed app
+The system releases it when the holding process dies, so a crashed app
 never wedges the queue. The holder identity is tracked in-process (the app is
 single-process, SPEC §2.1) and exposed via ``/api/system/status``.
 
@@ -13,10 +14,11 @@ kills — a stale pidfile whose cmdline does not match is unlinked, not acted on
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import os
 from pathlib import Path
 from typing import Any
+
+from ..core import hostos
 
 
 class GpuLock:
@@ -37,7 +39,7 @@ class GpuLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(self.path), os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            await asyncio.to_thread(fcntl.flock, fd, fcntl.LOCK_EX)
+            await asyncio.to_thread(hostos.lock_file, fd, blocking=True)
         except BaseException:
             os.close(fd)
             raise
@@ -48,7 +50,7 @@ class GpuLock:
         if self._fd is None:
             return
         try:
-            fcntl.flock(self._fd, fcntl.LOCK_UN)
+            hostos.unlock_file(self._fd)
         finally:
             os.close(self._fd)
             self._fd = None
@@ -59,7 +61,7 @@ class GpuLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(self.path), os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            hostos.lock_file(fd, blocking=False)
         except OSError:
             os.close(fd)
             return False
@@ -73,7 +75,7 @@ class GpuLock:
             return True
         fd = os.open(str(self.path), os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            hostos.lock_file(fd, blocking=False)
             return True
         except OSError:
             return False
@@ -93,7 +95,7 @@ def cmdline_of(pid: int, proc_root: str | Path = "/proc") -> str:
     try:
         raw = Path(proc_root, str(pid), "cmdline").read_bytes()
     except OSError:
-        return ""
+        return hostos.process_cmdline(pid) if hostos.lacks_proc(proc_root) else ""
     return raw.decode("utf-8", "replace").replace("\x00", " ").strip()
 
 

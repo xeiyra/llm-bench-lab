@@ -20,7 +20,9 @@ from typing import Any, Callable, Protocol
 
 import psutil
 
-from ..core.meminfo import DRM_ROOT, parse_meminfo
+from ..core import hostos
+from ..core.meminfo import DRM_ROOT, read_meminfo
+from ..core.nvml import NvmlCard
 
 BYTES_PER_MB = 1024 * 1024
 
@@ -161,15 +163,24 @@ class AmdSysfsTelemetry:
         }
 
 
+def default_gpu_telemetry(sysfs_root: str | Path = DRM_ROOT, device_id: str = "") -> GpuTelemetry:
+    """The AMD card's readings when there is one to read (or one was asked for),
+    else the NVIDIA driver's. An injected ``sysfs_root`` never reads a live card."""
+    amd = AmdSysfsTelemetry(sysfs_root, device_id)
+    if device_id or str(sysfs_root) != DRM_ROOT or amd._find_device_dir() is not None:
+        return amd
+    return NvmlCard.open() or amd
+
+
 class ProcRamSource:
     """MemAvailable + swap-used (MiB) from ``{proc_root}/meminfo`` (kB)."""
 
     def __init__(self, proc_root: str | Path = "/proc"):
-        self.path = Path(proc_root) / "meminfo"
+        self.proc_root = proc_root
 
     def read(self) -> dict[str, Any]:
         try:
-            mem = parse_meminfo(self.path.read_text(encoding="utf-8"))
+            mem = read_meminfo(self.proc_root)
         except OSError:
             return {"ram_available_mb": None, "swap_used_mb": None}
         available = mem.get("MemAvailable")
@@ -197,23 +208,28 @@ def _status_mem(pid: int, proc_root: str | Path) -> tuple[float, float] | None:
     return values["VmRSS"] / 1024, values.get("VmSwap", 0) / 1024
 
 
-def child_tree_memory(pid: int, proc_root: str | Path = "/proc") -> tuple[float, float] | None:
+def child_tree_memory(pid: int, proc_root: str | Path = "/proc"
+                      ) -> tuple[float, float | None] | None:
     """(rss_mb, swap_mb) summed over the process tree rooted at ``pid``: the
     psutil PPid walk enumerates the tree, VmRSS/VmSwap come from
     ``{proc_root}/<pid>/status`` (injectable for tests). None when the root is
-    gone (process exited)."""
+    gone (process exited). Windows keeps no swap figure per process: None."""
     try:
         root = psutil.Process(pid)
         pids = [pid] + [child.pid for child in root.children(recursive=True)]
     except psutil.Error:
         return None
     rss = swap = 0.0
+    swap_known = not hostos.IS_WINDOWS
     for tree_pid in pids:
         mem = _status_mem(tree_pid, proc_root)
         if mem is not None:
             rss += mem[0]
             swap += mem[1]
-    return rss, swap
+            swap_known = True
+        else:
+            rss += hostos.process_rss_mb(tree_pid) or 0.0
+    return rss, swap if swap_known else None
 
 
 class TelemetrySampler:
@@ -255,7 +271,8 @@ class TelemetrySampler:
             sample[field] = gpu.get(field)
         sample["ram_available_mb"] = ram.get("ram_available_mb")
         sample["child_rss_mb"] = round(child[0], 1) if child else None
-        sample["child_swap_mb"] = round(child[1], 1) if child else None
+        sample["child_swap_mb"] = (round(child[1], 1)
+                                   if child and child[1] is not None else None)
         return sample
 
     def ram_pressure(self) -> str | None:

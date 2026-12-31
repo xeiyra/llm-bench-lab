@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 from fakes import write_gguf
+from lbl.core import hostos
 from lbl.db import connect
 from lbl.db.repo import upsert_model
 from lbl.services import simple
@@ -22,7 +23,7 @@ CURRENT_CMD = (
     "{server} -m {model} --port ${PORT} -c 16384 -ngl 99 -fa on -b 1024 -ub 1024\n"
     "# a comment llama-swap strips\n"
     "--n-cpu-moe 2 --spec-type draft-mtp --spec-draft-n-max 4 --draft-p-min=0.2\n"
-    "${sampling} --no-mmap -ot 'blk\\..*=CPU' --alias my-model --api-key not-a-real-key"
+    "${sampling} --no-mmap -ot \"blk\\..*=CPU\" --alias my-model --api-key not-a-real-key"
 )
 SAMPLING = "--temp 0.7 --top-p 0.9"
 
@@ -63,7 +64,7 @@ def make_env(tmp_path: Path, *, cmd: str | None = CURRENT_CMD, moe: bool = True,
     else:
         draft = write_dense_model(folder, draft_dir=tmp_path / "helpers")
     env["model_file"] = folder / ("model.gguf" if moe else "dense.gguf")
-    env["server"] = env["build_root"] / "bin" / "llama-server"
+    env["server"] = env["build_root"] / "bin" / hostos.program_file("llama-server")
     conn = connect(Path(env["config"].data_dir) / "lbl.db")
     try:
         env["model_id"] = upsert_model(conn, scan_model_dir(folder))

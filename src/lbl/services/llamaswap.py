@@ -11,12 +11,12 @@ this file; the config path is the optional ``llamaswap_config`` config key.
 from __future__ import annotations
 
 import re
-import shlex
 from pathlib import Path
 from typing import Any, Iterable
 
 import yaml
 
+from ..core import hostos
 from ..core.capability import CANONICAL_FLAGS
 from ..llamacpp import NEGATIONS, RUNNER_OWNED, format_setting
 
@@ -119,7 +119,7 @@ def split_command(text: str) -> dict[str, Any]:
     re-rendering (the last one wins, as in llama.cpp); ``occurrences`` has
     every one, for removal. A value-taking flag with no following token stays
     in ``other`` (it cannot be read as a setting)."""
-    tokens = shlex.split(text)
+    tokens = hostos.split_command_line(text)
     settings: dict[str, Any] = {}
     other: list[str] = []
     spans: dict[str, tuple[int, int]] = {}
@@ -220,11 +220,12 @@ def _replacement(parsed: dict[str, Any], key: str, value: Any) -> list[str]:
 
 
 def quote(token: str) -> str:
-    """Quote a token only when it would not survive ``shlex.split`` as it is."""
+    """Quote a token only when it would not survive being split as it is."""
     try:
-        return token if shlex.split(token) == [token] else shlex.quote(token)
+        return (token if hostos.split_command_line(token) == [token]
+                else hostos.quote_for_command_line(token))
     except ValueError:  # a lone quote or a trailing backslash
-        return shlex.quote(token)
+        return hostos.quote_for_command_line(token)
 
 
 def render_entry(parsed: dict[str, Any], changes: dict[str, Any],

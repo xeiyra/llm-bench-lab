@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 import compat
+from lbl.core import hostos
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "builds"
 
@@ -62,7 +63,7 @@ def test_parse_device_table():
 
 def test_detect_layout_bin(tmp_path):
     (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "llama-server").write_text("")
+    (tmp_path / "bin" / hostos.program_file("llama-server")).write_text("")
     layout, bin_dir, lib_dir = compat.detect_layout(tmp_path)
     assert layout == "bin"
     assert bin_dir == tmp_path / "bin"
@@ -70,7 +71,7 @@ def test_detect_layout_bin(tmp_path):
 
 
 def test_detect_layout_flat(tmp_path):
-    (tmp_path / "llama-server").write_text("")
+    (tmp_path / hostos.program_file("llama-server")).write_text("")
     (tmp_path / "libggml-base.so").write_text("")
     layout, bin_dir, lib_dir = compat.detect_layout(tmp_path)
     assert layout == "flat"

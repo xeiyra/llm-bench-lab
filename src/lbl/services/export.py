@@ -6,7 +6,8 @@ shell-quoted, with ``LD_LIBRARY_PATH`` and the model/mmproj/shard/chat-template
 paths carried by the config; (2) canonical JSON that round-trips the trial
 config identically; (3) ``KEY=value`` env block (LD_LIBRARY_PATH + the
 allowlisted runtime vars from the env snapshot). Comments carry build commit,
-measured values and the trial id. No ini/preset.
+measured values and the trial id. No ini/preset. On Windows the command is
+written for PowerShell and there is no ``LD_LIBRARY_PATH``.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import shlex
 from typing import Any
 
 from .. import llamacpp
+from ..core import hostos
 from ..db.repo import get_build, get_experiment, get_model, get_trial, list_measurements
 
 EXPORT_FORMATS = ("shell", "json", "env")
@@ -62,7 +64,7 @@ def export_trial(trial: dict[str, Any], build: dict[str, Any],
     if fmt == "env":
         env = dict(trial.get("env_snapshot") or {})
         if "LD_LIBRARY_PATH" not in env and build.get("lib_dir"):
-            env["LD_LIBRARY_PATH"] = str(build["lib_dir"])
+            env.update(hostos.library_env(build["lib_dir"]))
         lines = _comment_lines(trial, build, measurements)
         if "LD_LIBRARY_PATH" in env:
             lines.append(f"LD_LIBRARY_PATH={env['LD_LIBRARY_PATH']}")
@@ -77,7 +79,8 @@ def export_trial(trial: dict[str, Any], build: dict[str, Any],
                                                   model_path=model_path, port=port)
     lines = _comment_lines(trial, build, measurements)
     if build.get("lib_dir"):
-        lines.append(f"export LD_LIBRARY_PATH={shlex.quote(str(build['lib_dir']))}")
+        lines += [f"export {key}={shlex.quote(value)}"
+                  for key, value in hostos.library_env(build["lib_dir"]).items()]
     lines.append(llamacpp.shell_command(argv))
     return {"format": "shell", "content": "\n".join(lines) + "\n"}
 
@@ -105,4 +108,4 @@ def export_for_trial(conn, trial_id: int, fmt: str) -> dict[str, Any]:
 
 def extension_for(fmt: str) -> str:
     """Content-Disposition extension per export format."""
-    return {"shell": "sh", "json": "json", "env": "env"}[fmt]
+    return {"shell": "ps1" if hostos.IS_WINDOWS else "sh", "json": "json", "env": "env"}[fmt]

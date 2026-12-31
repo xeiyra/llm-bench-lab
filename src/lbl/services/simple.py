@@ -22,6 +22,7 @@ import yaml
 from .. import llamacpp
 from ..benchmarks import agent_replay
 from ..config import Config
+from ..core import hostos
 from ..core.capability import CANONICAL_FLAGS, first_gpu
 from ..db.repo import list_builds, list_models
 from ..optimizer import estimate_experiment_seconds
@@ -108,7 +109,9 @@ def usable_models(conn) -> list[dict[str, Any]]:
 def _program_path(program: str, config: Config) -> str:
     """The entry's program as a full path. A relative one counts from the folder
     of the llama-swap config, where llama-swap is normally started."""
-    if "/" not in program:
+    if hostos.IS_WINDOWS and not program.lower().endswith(".exe"):
+        program += ".exe"  # Windows starts it without, but the file has it
+    if "/" not in program and os.sep not in program:
         return program  # found through PATH
     return os.path.normpath(config.llamaswap_config.parent / os.path.expanduser(program))
 
@@ -405,7 +408,11 @@ def _command_lines(tokens: list[str]) -> list[str]:
 
 
 def _shell(tokens: list[str]) -> str:
-    return " \\\n  ".join(_command_lines([shlex.quote(token) for token in tokens]))
+    lines = _command_lines([hostos.quote_arg(token) for token in tokens])
+    if hostos.IS_WINDOWS:
+        call = "& " if lines[0].startswith("'") else ""
+        return call + " `\n  ".join(lines)
+    return " \\\n  ".join(lines)
 
 
 def _entry_text(name: str, block: dict[str, Any], tokens: list[str]) -> str:
@@ -469,10 +476,12 @@ def paste_blocks(config: Config, experiment: dict[str, Any], build: dict[str, An
     argv, _ = llamacpp.build_command(
         "llama-server", {"device": device, **chosen}, binary=build["server_path"],
         model_path=llamacpp.main_model_path(model))
-    command = (f"LD_LIBRARY_PATH={shlex.quote(str(build['lib_dir']))} \\\n"
-               f"  {_shell([*argv, '--port', COMMAND_PORT])}")
+    command = _shell([*argv, "--port", COMMAND_PORT])
+    env = hostos.library_env(build["lib_dir"])
+    for key, value in env.items():
+        command = f"{key}={shlex.quote(value)} \\\n  {command}"
     entry = None
     if swap:
-        block = {"cmd": "", "env": [f"LD_LIBRARY_PATH={build['lib_dir']}"]}
+        block = {"cmd": "", **({"env": [f"{k}={v}" for k, v in env.items()]} if env else {})}
         entry = _entry_text(name or model_name(model), block, [*argv, "--port", "${PORT}"])
     return {"command": command, "entry": entry, "path": path, "note": note}

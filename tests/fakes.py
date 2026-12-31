@@ -6,12 +6,40 @@ are a few KB and stubs are shell scripts echoing captured fixture text.
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import struct
+import sys
+import zipfile
 from pathlib import Path
 from string import Template
 
 from lbl.benchmarks.server_latency import WARMUP_PROMPT
+from lbl.core import hostos
+
+
+def write_program(path: Path, source: str) -> Path:
+    """A script that can be started like the program it stands in for. Windows
+    does not read "#!", so there it is packed behind the small launcher pip
+    uses for commands, as ``<path>.exe``."""
+    path = path.with_name(hostos.program_file(path.name))
+    if not hostos.IS_WINDOWS:
+        path.write_text(source, encoding="utf-8")
+        path.chmod(0o755)
+        return path
+    import distlib
+
+    launcher = (Path(distlib.__file__).parent / "t64.exe").read_bytes()
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr("__main__.py", source)
+    path.write_bytes(launcher + f'#!"{sys.executable}"\r\n'.encode() + packed.getvalue())
+    return path
+
+
+def _baked(path: Path | None) -> str:
+    """A path as it can stand in the source of a stand-in program."""
+    return path.as_posix() if path else ""
 
 # ---------------------------------------------------------------- GGUF writer
 
@@ -126,7 +154,13 @@ def make_synthetic_model_dir(dir_path: str | Path, *, with_sums: bool = True) ->
     ngram_dir = dir_path / "ngram"
     ngram_dir.mkdir(exist_ok=True)
     write_gguf(ngram_dir / "table.gguf", NGRAM_META, NGRAM_TENSORS)
-    os.symlink(ngram_dir / "table.gguf", dir_path / "m-00002-of-00002.gguf")
+    try:
+        os.symlink(ngram_dir / "table.gguf", dir_path / "m-00002-of-00002.gguf")
+    except OSError:
+        if not hostos.IS_WINDOWS:
+            raise
+        # Windows allows links only to administrators and in developer mode;
+        # the tests about the link itself are skipped then (conftest.py).
     write_gguf(dir_path / "mmproj.gguf", MMPROJ_META, MMPROJ_TENSORS)
     if with_sums:
         lines = []
@@ -196,20 +230,29 @@ exit 1
 """
 
 
+# The same three answers for Windows, which cannot start a shell script.
+_STUB_TOOL_PY = """import sys
+ANSWERS = {{
+    "--version": (sys.stderr, {version_text!r}, {version_exit}),
+    "--help": (sys.stdout, {help_text!r}, 0),
+    "--list-devices": (sys.stdout, {devices_text!r}, 0),
+}}
+stream, text, code = ANSWERS.get((sys.argv[1:] or [""])[0], (sys.stdout, "", 1))
+stream.write(text)
+sys.exit(code)
+"""
+
+
 def make_stub_tool(path: Path, *, version_text: str = VERSION_OK_TEXT,
                    version_exit: int = 0, help_text: str = SERVER_HELP_TEXT,
                    devices_text: str = DEVICE_TABLE_TEXT) -> Path:
-    path.write_text(
-        _STUB_TOOL.format(
-            version_text=version_text,
-            version_exit=version_exit,
-            help_text=help_text,
-            devices_text=devices_text,
-        ),
-        encoding="utf-8",
-    )
-    path.chmod(0o755)
-    return path
+    template = _STUB_TOOL_PY if hostos.IS_WINDOWS else _STUB_TOOL
+    return write_program(path, template.format(
+        version_text=version_text,
+        version_exit=version_exit,
+        help_text=help_text,
+        devices_text=devices_text,
+    ))
 
 
 def make_stub_build(root: str | Path, *, layout: str = "bin",
@@ -640,6 +683,8 @@ def main(argv):
 
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, on_term)  # what Windows has for SIGTERM
     threading.Thread(target=server.serve_forever, daemon=True).start()
     while not stop.is_set():
         time.sleep(0.05)
@@ -656,19 +701,17 @@ def make_fake_bench(path: Path, *, scenario: str = "ok", invocation_log: Path | 
                     version_supported: bool = True, help_text: str = BENCH_HELP_TEXT,
                     devices_text: str = FAKE_DEVICES_TEXT) -> Path:
     """Scripted fake llama-bench; scenario + invocation log baked in."""
-    path.write_text(
+    return write_program(
+        path,
         _FAKE_BENCH_TEMPLATE.substitute(
-            INVOCATION_LOG=str(invocation_log) if invocation_log else "",
+            INVOCATION_LOG=_baked(invocation_log),
             SCENARIO=scenario,
             VERSION_TEXT=VERSION_OK_TEXT if version_supported else VERSION_UNSUPPORTED_TEXT,
             HELP_TEXT=help_text,
             DEVICES_TEXT=devices_text,
             VERSION_EXIT=0 if version_supported else 1,
         ),
-        encoding="utf-8",
     )
-    path.chmod(0o755)
-    return path
 
 
 def make_fake_server(path: Path, *, scenario: str = "ready",
@@ -681,12 +724,13 @@ def make_fake_server(path: Path, *, scenario: str = "ready",
     ``script_file`` is re-read on every request (tests write it before the
     trial runs); ``request_log`` captures /tokenize, /completion and chat request
     bodies (plan-m3 deliverable 4)."""
-    path.write_text(
+    return write_program(
+        path,
         _FAKE_SERVER_TEMPLATE.substitute(
-            INVOCATION_LOG=str(invocation_log) if invocation_log else "",
-            PIDFILE=str(pidfile) if pidfile else "",
-            SCRIPT_FILE=str(script_file) if script_file else "",
-            REQUEST_LOG=str(request_log) if request_log else "",
+            INVOCATION_LOG=_baked(invocation_log),
+            PIDFILE=_baked(pidfile),
+            SCRIPT_FILE=_baked(script_file),
+            REQUEST_LOG=_baked(request_log),
             WARMUP_PROMPT=WARMUP_PROMPT,
             SCENARIO=scenario,
             VERSION_TEXT=VERSION_OK_TEXT if version_supported else VERSION_UNSUPPORTED_TEXT,
@@ -694,10 +738,7 @@ def make_fake_server(path: Path, *, scenario: str = "ready",
             DEVICES_TEXT=devices_text,
             VERSION_EXIT=0 if version_supported else 1,
         ),
-        encoding="utf-8",
     )
-    path.chmod(0o755)
-    return path
 
 
 def make_fake_build(root: str | Path, *, bench_scenario: str = "ok",

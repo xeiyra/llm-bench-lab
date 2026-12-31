@@ -12,6 +12,9 @@ import pytest
 
 from lbl.services.export import export_trial
 
+# The Linux form of the export; the PowerShell one is in test_hostos.py.
+pytestmark = pytest.mark.usefixtures("linux_commands")
+
 # Paths with spaces: the shell-quoted export must survive a copy-paste.
 LIB_DIR = "/tmp/build dir with spaces/bin"
 SERVER = "/tmp/build dir with spaces/bin/llama-server"

@@ -8,6 +8,8 @@ guards against, and tests use fake process files instead."""
 import os
 from pathlib import Path
 
+import pytest
+
 from fakes import make_fake_proc_root
 from lbl.db import connect
 from lbl.db.repo import get_trial, latest_precondition_banner
@@ -80,6 +82,7 @@ def test_parse_list_devices_extracts_free_mib():
     assert free == {"ROCm0": 16336.0, "Vulkan1": 20.0}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows finds libraries next to the program")
 def test_default_free_mb_source_sets_library_path(tmp_path):
     # Regression: the free-MiB probe runs --list-devices with the build's
     # LD_LIBRARY_PATH; without it dynamically linked builds fail to load and

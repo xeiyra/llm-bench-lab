@@ -24,6 +24,7 @@ dev = [
     # starlette 1.x deprecates plain httpx here). Runtime httpx is already a
     # direct dependency (see dependencies above).
     "httpx2>=2.18.1",
+    "distlib>=0.4 ; sys_platform == 'win32'",
 ]
 
 [build-system]

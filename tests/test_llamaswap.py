@@ -79,7 +79,7 @@ def test_changing_a_setting_the_command_does_not_carry_appends_it(tmp_path):
     assert after["other"] == parsed["other"]
 
 
-def test_quoted_arguments_survive_rendering():
+def test_quoted_arguments_survive_rendering(linux_commands):
     command = """llama-server --port ${PORT} --ctx-size 4096 --alias 'my model' --kwargs '{"a": "b c"}'"""
     rendered = render_entry(split_command(command), {"n_ctx": 8192})
     assert rendered == command.replace("4096", "8192")

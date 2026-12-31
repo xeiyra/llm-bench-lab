@@ -5,7 +5,19 @@ the other."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from . import hostos
+
 DRM_ROOT = "/sys/class/drm"
+
+
+def read_meminfo(proc_root: str | Path = "/proc") -> dict[str, int]:
+    """``{proc_root}/meminfo`` parsed; the same keys from the system where there
+    is no such folder (Windows). Raises OSError when unreadable."""
+    if hostos.lacks_proc(proc_root):
+        return hostos.meminfo()
+    return parse_meminfo((Path(proc_root) / "meminfo").read_text(encoding="utf-8"))
 
 
 def parse_meminfo(text: str) -> dict[str, int]:

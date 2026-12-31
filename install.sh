@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-[ "$(uname -s)" = Linux ] || fail "llm-bench-lab runs on Linux only."
+[ "$(uname -s)" = Linux ] || fail "This script is for Linux. On Windows, use install.ps1 (see README.md)."
 command -v uv >/dev/null 2>&1 || fail "uv is not installed. It gets Python and the packages this app needs.
 Install it as described at https://docs.astral.sh/uv/getting-started/installation/
 then run ./install.sh again."
@@ -56,100 +56,10 @@ if [ -e config.toml ]; then
     esac
 fi
 
-# Checks one answer and prints it as a full path, or says on stderr what is wrong.
-# The same code as the app's decides what counts as a build and a model.
-CHECKS='
-import json
-import re
-import sys
-from pathlib import Path
-
-from lbl.config import Config, load_config
-from lbl.core.capability import detect_layout, discover_builds, first_gpu
-
-
-def fail(message):
-    sys.exit(message)
-
-
-def folder(text):
-    if not text.strip():
-        fail("No folder given.")
-    path = Path(text.strip()).expanduser().resolve()
-    if not path.is_dir():
-        fail(f"There is no folder {path}")
-    return path
-
-
-def check_llama(text):
-    from lbl.services.builds import build_row
-
-    path = folder(text)
-    builds = discover_builds(path)
-    if not builds:
-        fail(f"No llama-server found in {path}. Give the folder of your built llama.cpp: "
-             "your llama.cpp checkout, or the folder holding llama-server.")
-    complete = [b for b in builds if (detect_layout(b)[1] / "llama-bench").is_file()]
-    if not complete:
-        fail(f"llama-server is in {path}, but llama-bench is not. The lab needs both: "
-             "build all of llama.cpp.")
-    if not any(first_gpu(build_row(b)["devices"]) for b in complete):
-        print("Warning: this llama.cpp sees no graphics card. The app will start, but "
-              "simple mode cannot measure without one.", file=sys.stderr)
-    print(path)
-
-
-def check_models(text):
-    from lbl.services.models import scan_roots
-
-    whole = text.strip()
-    several = "," in whole and not Path(whole).expanduser().is_dir()
-    paths = [folder(part) for part in (whole.split(",") if several else [whole])]
-    found = scan_roots(paths)
-    if not found:
-        fail("No .gguf model files found in " + ", ".join(map(str, paths)))
-    print(f"Found {len(found)} model(s).", file=sys.stderr)
-    print(",".join(map(str, paths)))
-
-
-def check_swap(text):
-    from lbl.services.simple import llamaswap_models
-
-    if not text.strip():
-        return
-    path = Path(text.strip()).expanduser().resolve()
-    if not path.is_file():
-        fail(f"There is no file {path}")
-    if llamaswap_models(Config(llamaswap_config=path)) is None:
-        fail(f"{path} cannot be read as a llama-swap config with models.")
-    print(path)
-
-
-def write(llama, models, swap):
-    def put(text, start, line):
-        return re.sub(f"(?m)^{start} = .*$", lambda _: line, text, count=1)
-
-    def quoted(value):
-        return json.dumps(value, ensure_ascii=False)
-
-    text = Path("config.example.toml").read_text(encoding="utf-8")
-    text = put(text, "engines_dir", f"engines_dir = {quoted(llama)}")
-    several = "," in models and not Path(models).is_dir()
-    roots = models.split(",") if several else [models]
-    text = put(text, "model_roots", f"model_roots = {quoted(roots)}")
-    if swap:
-        text = put(text, "# llamaswap_config", f"llamaswap_config = {quoted(swap)}")
-    Path("config.toml.new").write_text(text, encoding="utf-8")
-    load_config("config.toml.new")
-    Path("config.toml.new").replace("config.toml")
-
-
-kind, *values = sys.argv[1:]
-{"llama": check_llama, "models": check_models, "swap": check_swap, "write": write}[kind](*values)
-'
-
+# Checks one answer and prints it as a full path, or says on stderr what is wrong
+# (src/lbl/install_checks.py, shared with install.ps1).
 check() {
-    .venv/bin/python -I -c "$CHECKS" "$@"
+    .venv/bin/python -I -m lbl.install_checks "$@"
 }
 
 # ask KIND QUESTION DEFAULT -> sets $answer to a checked value.

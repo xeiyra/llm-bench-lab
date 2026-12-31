@@ -24,7 +24,6 @@ import asyncio
 import hmac
 import logging
 import os
-import signal
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -34,6 +33,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .api import router as api_router
 from .config import Config, load_config
+from .core import hostos
 from .db import bootstrap, connect
 from .db.repo import recover_running_trials
 from .runner.gpu_lock import cleanup_stale_pidfile, write_pidfile
@@ -109,7 +109,7 @@ def _parent_cmdline() -> str:
     try:
         raw = Path(f"/proc/{os.getppid()}/cmdline").read_bytes()
     except OSError:
-        return ""
+        return hostos.process_cmdline(os.getppid())
     return raw.decode("utf-8", "replace").replace("\x00", " ")
 
 
@@ -151,7 +151,7 @@ def _refuse_under_supervisor(refusal: RuntimeError) -> None:
         raise refusal
     print(str(refusal), file=sys.stderr, flush=True)
     try:
-        os.killpg(os.getpgrp(), signal.SIGKILL)
+        hostos.kill_supervisor()
     except OSError:
         pass
     raise refusal

@@ -21,6 +21,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from . import hostos
+
 TIMEOUT_S = 30
 
 TOOLS = ("llama-server", "llama-bench", "llama-perplexity")
@@ -111,23 +113,27 @@ SKIP_DIRS = frozenset({"llama.cpp", "llama-swap", "bench-results", "trash"})
 def detect_layout(root: Path) -> tuple[str, Path, Path] | None:
     """Return (layout, bin_dir, lib_dir) for 'bin' or 'flat', else None."""
     bin_dir = root / "bin"
-    if (bin_dir / "llama-server").is_file():
+    server = hostos.program_file("llama-server")
+    if (bin_dir / server).is_file():
         return "bin", bin_dir, bin_dir
-    if (root / "llama-server").is_file():
+    # Where Visual Studio puts what it builds.
+    if hostos.IS_WINDOWS and (bin_dir / "Release" / server).is_file():
+        return "bin", bin_dir / "Release", bin_dir / "Release"
+    if (root / server).is_file():
         return "flat", root, root
     return None
 
 
 def run_invocation(bin_dir: Path, lib_dir: Path, tool: str, args: list[str]) -> dict:
     """Run one allowed invocation; never raises, records failures gracefully."""
-    path = bin_dir / tool
+    path = bin_dir / hostos.program_file(tool)
     record = {"tool": tool, "args": args, "exit_code": None, "ok": False, "note": None,
               "stdout": "", "stderr": ""}
     if not path.is_file():
         record["note"] = "binary missing"
         return record
     env = os.environ.copy()
-    env["LD_LIBRARY_PATH"] = str(lib_dir)
+    env.update(hostos.library_env(lib_dir))
     try:
         proc = subprocess.run(
             [str(path), *args],
@@ -242,7 +248,7 @@ def scan_build(root: Path) -> dict:
         return meta
 
     bin_dir, lib_dir = layout[1], layout[2]
-    meta["tools"] = {tool: str(bin_dir / tool) for tool in TOOLS}
+    meta["tools"] = {tool: str(bin_dir / hostos.program_file(tool)) for tool in TOOLS}
     help_texts: dict[str, str] = {}
     for key, (tool, args, _filename) in INVOCATIONS.items():
         record = run_invocation(bin_dir, lib_dir, tool, args)

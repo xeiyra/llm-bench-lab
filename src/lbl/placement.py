@@ -49,7 +49,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Config
-from .core.meminfo import parse_meminfo
+from .core.meminfo import read_meminfo
 from .core.model_facts import BLK_TENSOR_RE, EXPERT_TENSOR_RE, extract_facts
 from .gguf import GGUFError, read_gguf
 
@@ -412,7 +412,7 @@ def read_memtotal_mb(proc_root: str | Path = "/proc") -> int | None:
     if not path.is_file():
         path = Path("/proc/meminfo")
     try:
-        mem = parse_meminfo(path.read_text(encoding="utf-8"))
+        mem = read_meminfo(path.parent)
     except OSError:
         return None
     total_kb = mem.get("MemTotal")

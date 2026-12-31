@@ -280,7 +280,7 @@ def experiment_page(request: Request, experiment_id: int):
     # name column); a deleted model row falls back to the bare id.
     model_names = []
     for mid in experiment.get("model_ids") or []:
-        name = (model_paths.get(int(mid)) or "").rstrip("/").rsplit("/", 1)[-1]
+        name = Path(model_paths.get(int(mid)) or "").name
         model_names.append(f"{mid} {name}" if name else str(mid))
     return templates.TemplateResponse(request, "experiment.html", {
         "experiment": experiment,

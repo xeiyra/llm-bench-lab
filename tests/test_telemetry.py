@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from fakes import MEMINFO_FIXTURE, make_fake_proc_root, make_fake_sysfs
+from lbl.core import hostos
 from lbl.core.meminfo import parse_meminfo
 from lbl.runner.telemetry import (
     AmdSysfsTelemetry,
@@ -27,9 +28,7 @@ VRAM_USED_BYTES = 17101434880  # what the fake sysfs cards report
 def _dead_pid() -> int:
     """A pid guaranteed not to exist (for the gone-process case)."""
     for pid in range(999999, 900000, -1):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not hostos.pid_alive(pid):
             return pid
     raise RuntimeError("no dead pid found")
 

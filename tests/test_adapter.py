@@ -229,7 +229,7 @@ def test_rows_to_measurements_pp_tg_split():
     assert tg["stddev"] == 0.0
 
 
-def test_env_snapshot_allowlist_and_exec_env():
+def test_env_snapshot_allowlist_and_exec_env(linux_commands):
     environ = {"PATH": "/usr/bin", "HSA_ENABLE_SDMA": "0", "GGML_BACKEND": "ROCm",
                "SECRET_TOKEN": "no", "HOME": "/root"}
     snapshot = llamacpp.capture_env(environ, lib_dir="/fake/lib")
