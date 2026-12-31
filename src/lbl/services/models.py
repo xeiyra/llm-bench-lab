@@ -137,6 +137,15 @@ def compute_sha256(path: str | Path, chunk_bytes: int = HASH_CHUNK_BYTES) -> str
     return digest.hexdigest()
 
 
+def _sums_name(path: str, model_dir: str | Path) -> str | None:
+    """``path`` as SHA256SUMS spells it: relative to the model dir, with ``/`` on
+    every system. None when it is on another Windows drive."""
+    try:
+        return os.path.relpath(path, model_dir).replace(os.sep, "/")
+    except ValueError:
+        return None
+
+
 def scan_model_dir(dir_path: str | Path) -> dict[str, Any] | None:
     """One model row for a directory; None when it holds no readable GGUF shard."""
     model_dir = Path(dir_path).resolve()
@@ -167,9 +176,7 @@ def scan_model_dir(dir_path: str | Path) -> dict[str, Any] | None:
             shard_infos.append(info)
             shard_sizes.append(size)
         else:
-            sha = provided.get(entry.name) or provided.get(
-                os.path.relpath(real, model_dir)
-            )
+            sha = provided.get(entry.name) or provided.get(_sums_name(real, model_dir))
             sidecars.append({"path": str(entry.path), "kind": kind, "bytes": size,
                              "sha256": sha})
 
@@ -246,7 +253,7 @@ def resolve_sha256(row: dict[str, Any]) -> tuple[str, str]:
         raise ValueError("model has no shard files to hash")
     main = shard_paths[0]
     provided = (row.get("metadata") or {}).get("provided_hashes") or {}
-    candidates = [Path(main).name, os.path.relpath(os.path.realpath(main), row["path"])]
+    candidates = [Path(main).name, _sums_name(os.path.realpath(main), row["path"])]
     for candidate in candidates:
         if candidate in provided:
             return provided[candidate], "provided"

@@ -3,6 +3,9 @@ and stubbed lspci (plan-m1 deliverable 8; acceptance A2/A4 machine facts)."""
 
 import os
 
+import pytest
+
+from lbl.core import hostos
 from lbl.services import machine as machine_module
 
 CPUINFO = (
@@ -23,6 +26,10 @@ MEMINFO = (
     "SwapFree:              0 kB\n"
 )
 OS_RELEASE = 'NAME="CachyOS Linux"\nPRETTY_NAME="CachyOS"\nID=cachyos\n'
+
+
+# The fake sysfs has a folder per PCI address, such as 0000:03:00.0.
+linux_names = pytest.mark.skipif(hostos.IS_WINDOWS, reason="Windows file names cannot contain colons")
 
 
 def make_fake_sysfs(root, cards):
@@ -69,7 +76,8 @@ def patch_sources(monkeypatch, tmp_path, cards, *, cpuinfo=CPUINFO, with_lspci=T
     return drm
 
 
-def test_detect_machine_dgpu_by_pci_not_enumeration_order(tmp_path, monkeypatch, needs_links):
+@linux_names
+def test_detect_machine_dgpu_by_pci_not_enumeration_order(tmp_path, monkeypatch):
     # card0 is the iGPU here: the dGPU must be chosen by VRAM/PCI, not order.
     drm = patch_sources(monkeypatch, tmp_path, [
         ("card0", "0000:13:00.0", "0x1002", "0x164e", 536870912),
@@ -114,7 +122,8 @@ def test_read_cpu_model_missing_file(tmp_path, monkeypatch):
     assert machine_module.read_cpu_model() is None
 
 
-def test_scan_gpu_cards_ignores_connector_dirs(tmp_path, monkeypatch, needs_links):
+@linux_names
+def test_scan_gpu_cards_ignores_connector_dirs(tmp_path, monkeypatch):
     patch_sources(monkeypatch, tmp_path, [
         ("card0", "0000:03:00.0", "0x1002", "0x73a5", 17163091968),
     ])
