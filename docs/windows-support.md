@@ -98,12 +98,28 @@ Tested with llama-swap v288 for Windows and the same model:
 | Entry the Full search suggested | llama-swap accepted it, loaded the model and answered |
 | Existing entry with two settings changed by the app's code | llama-swap accepted it, loaded the model and answered |
 
-The Quick run of **Improve what I run now** only measured the entry's own settings, because this model has no MTP. A Full run from a llama-swap entry was not tried.
+The Quick run of **Improve what I run now** only measured the entry's own settings, because this model has no MTP. Step 10 is the Full run.
 
-Steps 8 and 9 needed no changes to the code.
+## 10. Improve a llama-swap entry with a Full run
+
+The same entry as in step 9, this time with Full: 19 runs completed, 0 failed, in 30 minutes. All 3,284 graphics card readings had memory and power. The app advised switching.
+
+| Result | Entry before | Entry it suggested |
+|---|---|---|
+| Layers with experts in normal memory (`--n-cpu-moe`) | 24 | 18 |
+| Time per step | 33.6 s | 29.1 s (15% faster) |
+| Answer speed | 62.5 tokens/s | 71.6 tokens/s |
+| Prompt speed | 901 tokens/s | 1,103 tokens/s |
+
+- **Only one setting changed.** Batch 2048 was already in the entry and stayed the fastest. The rest of the entry was kept, and its macro was written out.
+- **Memory limit:** 17 layers took 28.4 s per step but left about 440 MiB of graphics memory free, below the 512 MiB the app keeps.
+- **Quick and Full disagree here.** In step 9, Quick advised keeping this same entry, because it had nothing else to compare it with. For a model without MTP, use Full.
+
+llama-swap accepted the entry copied from the results page, loaded the model and answered.
+
+Steps 8 to 10 needed no changes to the code.
 
 ## Not tested yet
 
 - NVIDIA readings on Linux
 - AMD and Intel cards on Windows
-- A Full run of **Improve what I run now** on Windows
