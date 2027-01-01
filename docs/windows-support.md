@@ -73,7 +73,7 @@ All five runs used the starting settings. For this model, Quick has nothing else
 
 In January 2027, a Full search with the same model, context and llama.cpp build: 22 runs completed, 0 failed, in 37 minutes. All 4,007 graphics card readings had memory and power.
 
-| Result | Starting settings | Settings it chose |
+| Result | Starting settings (fallback) | Settings it chose |
 |---|---|---|
 | Layers with experts in normal memory (`--n-cpu-moe`) | 25 | 18 |
 | Batch (`-b` and `-ub`) | 1024 | 2048 |
@@ -81,8 +81,10 @@ In January 2027, a Full search with the same model, context and llama.cpp build:
 | Answer speed | 57.2 tokens/s | 67.9 tokens/s |
 | Prompt speed | 696 tokens/s | 1,091 tokens/s |
 
+The search first tried 17 layers, the same starting settings as in step 7. Other programs were using about 1.4 GB more graphics memory than later, so only about 60 MiB stayed free and the step took 33.6 s. The search then fell back to 25 layers. The 23% is compared with that fallback: the result (30.6 s) is about the same as the Quick run in step 7 (30.5 s).
+
 - **Memory limit:** 15 and 16 layers were faster, but left only about 100 and 300 MiB of graphics memory free. The search keeps at least 512 MiB free, so it did not choose them.
-- **Other programs matter:** 17 layers ran only once, at the start, when other programs were using about 1.4 GB more graphics memory than later. It left too little free and was not tried again, so it might have been slightly faster than 18.
+- **Other programs matter:** the search did not try 17 layers again after the other programs had freed that memory. Close them before measuring.
 
 ## 9. Use a real llama-swap
 
