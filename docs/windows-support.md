@@ -1,6 +1,6 @@
 # Windows support: steps and results
 
-This records how the app was made to run on Windows and what was tested, in December 2026.
+This records how the app was made to run on Windows and what was tested, in December 2026 and January 2027.
 
 Test computer: Windows 11, Intel i9-13900K, 64 GB RAM, NVIDIA RTX 4080 Super with 16 GB of VRAM.
 
@@ -69,9 +69,41 @@ The server was started and stopped for each run, and none was left running.
 
 All five runs used the starting settings. For this model, Quick has nothing else to try: it only compares MTP settings, and this model file has no MTP. The run shows that the parts work together on Windows, not that these settings are the fastest.
 
+## 8. Run a Full search
+
+In January 2027, a Full search with the same model, context and llama.cpp build: 22 runs completed, 0 failed, in 37 minutes. All 4,007 graphics card readings had memory and power.
+
+| Result | Starting settings | Settings it chose |
+|---|---|---|
+| Layers with experts in normal memory (`--n-cpu-moe`) | 25 | 18 |
+| Batch (`-b` and `-ub`) | 1024 | 2048 |
+| Time per step | 37.6 s | 30.6 s (23% faster) |
+| Answer speed | 57.2 tokens/s | 67.9 tokens/s |
+| Prompt speed | 696 tokens/s | 1,091 tokens/s |
+
+- **Memory limit:** 15 and 16 layers were faster, but left only about 100 and 300 MiB of graphics memory free. The search keeps at least 512 MiB free, so it did not choose them.
+- **Other programs matter:** 17 layers ran only once, at the start, when other programs were using about 1.4 GB more graphics memory than later. It left too little free and was not tried again, so it might have been slightly faster than 18.
+
+## 9. Use a real llama-swap
+
+Tested with llama-swap v288 for Windows and the same model:
+
+| Test | Result |
+|---|---|
+| llama-swap starts the model from a config with a macro and paths with spaces | Loaded and answered |
+| Measure while llama-swap has the model loaded | Refused, and llama-swap kept running |
+| Measure while llama-swap is idle | Refused, and llama-swap kept running |
+| Press **Try again** after stopping llama-swap | Measuring started |
+| **Improve what I run now** (Quick) | 5 runs completed, 0 failed; it advised keeping the entry |
+| Entry the Full search suggested | llama-swap accepted it, loaded the model and answered |
+| Existing entry with two settings changed by the app's code | llama-swap accepted it, loaded the model and answered |
+
+The Quick run of **Improve what I run now** only measured the entry's own settings, because this model has no MTP. A Full run from a llama-swap entry was not tried.
+
+Steps 8 and 9 needed no changes to the code.
+
 ## Not tested yet
 
-- A Full search on Windows, which compares different settings
 - NVIDIA readings on Linux
 - AMD and Intel cards on Windows
-- A real llama-swap on Windows
+- A Full run of **Improve what I run now** on Windows
