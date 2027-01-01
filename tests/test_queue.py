@@ -142,7 +142,8 @@ class RaisingRunner(StubRunner):
         return [await self._finish(tid) for tid in ids]
 
 
-async def _await(predicate, timeout=5.0):
+async def _await(predicate, timeout=30.0):
+    # Generous: a busy CI machine needed more than 5 s. Only a failure waits this long.
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
