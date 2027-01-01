@@ -65,7 +65,14 @@ from ..db.repo import (
     update_trial,
 )
 from ..optimizer.bayesian import BayesianManager
-from ..optimizer.simple_search import ModelShape, Trial, Verdict, max_trials, next_step
+from ..optimizer.simple_search import (
+    ModelShape,
+    Trial,
+    Verdict,
+    max_trials,
+    next_step,
+    over_limit,
+)
 from ..placement import estimate_placement
 from ..taxonomy import RETRYABLE_FAILURE_REASONS, TERMINAL_FAIL_STATUSES
 from . import preflight as preflight_mod
@@ -464,7 +471,9 @@ class QueueService:
                 score=metric_value(list_measurements(conn, int(row["id"])), "step_s"),
                 free_vram_mib=(None if peak is None or total_vram is None
                                else total_vram - peak),
-                free_ram_mib=memory.get("ram_min_available_mb")))
+                free_ram_mib=memory.get("ram_min_available_mb"),
+                over_limit=over_limit(peak, row.get("vram_baseline_mb"),
+                                      strategy.get("vram_limit_mb"))))
         return trials
 
     def _drop_from_search(self, conn, experiment_id: int, trial_ids: list[int]) -> None:

@@ -47,7 +47,7 @@ It asks the same questions and writes the same `config.toml`. Where this page sa
 1. Stop anything that uses the graphics card. **llama-swap must be stopped while measuring**, not only idle.
 2. Run `./start.sh`. The page opens in your browser at `http://127.0.0.1:8310`. Stop the app with Ctrl+C in the terminal.
 3. Choose **Find settings for a model**.
-4. Pick the model and the context size (how much text it can keep in mind). Quick tries fewer settings than Full.
+4. Pick the model and the context size (how much text it can keep in mind). Quick tries fewer settings than Full. If you use the computer for other things while the model runs, lower the graphics memory slider so they have room.
 5. Press **Start measuring**. It can take hours; the page shows the longest it expects. You can close the page, but leave the app running and do no other heavy work.
 6. Copy the command from the result.
 

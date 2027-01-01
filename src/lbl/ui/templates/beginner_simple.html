@@ -7,6 +7,7 @@
 <h1>{{ title }}</h1>
 <p>{{ view.experiment.name }} · {{ view.status_label }}</p>
 
+{% if view.vram_limit %}<p>Your limit: the model may use up to {{ view.vram_limit }} of graphics memory.</p>{% endif %}
 {% if view.note %}<p class="status-note">{{ view.note }}</p>{% endif %}
 {% if outcome %}<p>{{ outcome.message }}</p>{% endif %}
 {% if view.excerpt %}
@@ -56,7 +57,7 @@
       <tr><th></th>{% for name in outcome.titles %}<th>{{ name }}</th>{% endfor %}</tr>
     </thead>
     <tbody>
-      {% for key, label in [("step_s", "Time per step"), ("tg_tps", "Answer speed"), ("pp_tps", "Prompt speed"), ("free_vram", "Free graphics memory (VRAM)"), ("free_ram", "Free memory (RAM)")] %}
+      {% for key, label in [("step_s", "Time per step"), ("tg_tps", "Answer speed"), ("pp_tps", "Prompt speed")] + ([("used_vram", "Graphics memory the model used")] if view.vram_limit else []) + [("free_vram", "Free graphics memory (VRAM)"), ("free_ram", "Free memory (RAM)")] %}
       <tr><th>{{ label }}</th>{% for speed in outcome.speeds %}<td>{{ speed[key] }}</td>{% endfor %}</tr>
       {% endfor %}
     </tbody>

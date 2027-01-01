@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -149,6 +150,58 @@ def test_new_settings_start_with_the_chosen_memory_and_context(tmp_path):
         conn.close()
     assert strategy["start"]["n_ctx"] == 12000 and strategy["start"]["type_k"] == "f16"
     assert strategy["budgets"]["vram_budget_mb"] == pytest.approx((VRAM_MB - 512) * 0.90)
+
+
+def slider(text: str) -> dict[str, int]:
+    tag = re.search(r'<input type="range"[^>]*>', text).group(0)
+    return {k: int(v) for k, v in re.findall(r'(min|max|step|value)="(\d+)"', tag)}
+
+
+@pytest.mark.parametrize("question", ["new", "current"])
+def test_start_has_a_graphics_memory_slider(tmp_path, question):
+    env = make_env(tmp_path)
+    text = page(env, "/start", question=question)
+    shown = slider(text)
+    assert shown["value"] == shown["max"] == VRAM_MB - 512
+    assert (shown["max"] - shown["min"]) % shown["step"] == 0  # the top can be reached
+    assert '"vram_limit_mb": null' in text
+
+    text = page(env, "/start", question=question, vram_limit_mb="8176")
+    assert slider(text)["value"] == 8176 and '"vram_limit_mb": 8176' in text
+    assert "8.0 GB of 16.0 GB, leaves 8.0 GB for other programs" in text
+
+    for no_limit in (VRAM_MB - 512, VRAM_MB * 2, 0, "", "abc"):
+        text = page(env, "/start", question=question, vram_limit_mb=no_limit)
+        assert '"vram_limit_mb": null' in text
+
+
+@pytest.mark.parametrize("question, advice", [
+    ("new", "Raise the graphics memory limit"),
+    ("current", "more than your limit of 0.1 GB"),
+])
+def test_start_says_when_the_limit_is_too_low(tmp_path, question, advice):
+    assert advice in prepare(make_env(tmp_path), question=question,
+                             vram_limit_mb=100).blockers[0]
+
+
+def test_start_button_keeps_the_limit_and_the_result_shows_it(tmp_path):
+    env = make_env(tmp_path)
+    client = TestClient(create_app(env["config"]))
+    assert client.post("/api/experiments/simple", json={"vram_limit_mb": 0}).status_code == 422
+    made = client.post("/api/experiments/simple",
+                       json={"question": "current", "quick": True, "vram_limit_mb": 8192})
+    conn = database(env)
+    try:
+        strategy = get_experiment(conn, made.json()["experiment_id"])["strategy"]
+    finally:
+        conn.close()
+    assert strategy["vram_limit_mb"] == strategy["budgets"]["vram_budget_mb"] == 8192
+
+    searched(env, lambda s: speed(s, baseline=1000, vram=VRAM_MB - 1000 - 6144),
+             vram_limit_mb=8192)
+    text = page(env, "/results", experiment_id=env["experiment_id"])
+    assert "up to 8.0 GB of graphics memory" in text
+    assert "Graphics memory the model used" in text and "6.0 GB" in text
 
 
 # --------------------------------------------------------- start: current

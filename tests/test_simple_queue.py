@@ -89,6 +89,7 @@ def make_search(tmp_path: Path, *, start: dict[str, Any] | None = None,
                 new_model: bool = True, quick: bool = False,
                 capabilities: dict | None = None,
                 vram_band: dict[str, float] | None = None,
+                vram_limit_mb: int | None = None,
                 config_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     env = seed_env(tmp_path, with_trial=False, config_overrides=config_overrides)
     config = env["config"]
@@ -103,7 +104,8 @@ def make_search(tmp_path: Path, *, start: dict[str, Any] | None = None,
         env["experiment_id"] = create_simple_experiment(
             conn, config, name="simple", build_id=build_id, model_id=model_id,
             device="ROCm0", start=NEW_START if start is None else start,
-            new_model=new_model, quick=quick, vram_band=vram_band)
+            new_model=new_model, quick=quick, vram_band=vram_band,
+            vram_limit_mb=vram_limit_mb)
     finally:
         conn.close()
     return env
@@ -145,6 +147,7 @@ class SearchRunner(StubRunner):
         conn = connect(self.db_path)
         try:
             update_trial(conn, tid, {"status": status, "failure_reason": reason,
+                                     "vram_baseline_mb": outcome.get("baseline"),
                                      "finished_at": utcnow()})
             if status == "completed":
                 # Speeds that add up to the score, roughly: faster steps, faster model.
@@ -282,6 +285,32 @@ def test_memory_choice_scales_the_budget(tmp_path):
     budgets = read(env)[0]["strategy"]["budgets"]
     assert budgets["vram_budget_mb"] == pytest.approx((VRAM_MB - 512) * 0.95)
     assert budgets["vram_floor_mb"] == pytest.approx((VRAM_MB - 512) * 0.90)
+
+
+def test_vram_limit_caps_the_budget_before_the_memory_choice(tmp_path):
+    env = make_search(tmp_path / "new", vram_limit_mb=8000, vram_band={"max_pct": 90})
+    strategy = read(env)[0]["strategy"]
+    assert strategy["vram_limit_mb"] == 8000
+    assert strategy["budgets"]["vram_budget_mb"] == pytest.approx(7200)
+    env = make_search(tmp_path / "high", vram_limit_mb=VRAM_MB * 2)
+    assert read(env)[0]["strategy"]["budgets"]["vram_budget_mb"] == VRAM_MB - 512
+
+
+@pytest.mark.parametrize("new_model", [True, False])
+def test_settings_that_used_more_than_the_limit_never_win(tmp_path, new_model):
+    """Batch 512 is fastest but the model itself takes 8,500 MiB with it. The
+    1,000 MiB other programs hold do not count against the model."""
+    def machine(settings):
+        used = 8500 if settings["n_batch"] == 512 else 7900
+        return speed(settings, baseline=1000, vram=VRAM_MB - 1000 - used)
+
+    def chosen(folder, limit):
+        env = make_search(tmp_path / folder, new_model=new_model, vram_limit_mb=limit)
+        settings = finish(env, SearchRunner(machine))["settings"]
+        return settings["n_cpu_moe"], settings["n_batch"]
+
+    assert chosen("free", None) == (5, 512)
+    assert chosen("limited", 8000) == (5, 1024)
 
 
 def test_restart_continues_with_the_same_trial(tmp_path, uninterrupted):

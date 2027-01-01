@@ -171,6 +171,7 @@ class SimpleIn(BaseModel):
     quick: bool = False
     cache_quality: str = "q8_0"
     memory: str = "100"
+    vram_limit_mb: int | None = Field(default=None, gt=0)  # None: no limit
 
 
 @router.post("/experiments/simple")

@@ -190,6 +190,14 @@ small { color: var(--muted); }
   padding: 8px 12px;
 }
 .beginner input[type="radio"] { min-width: 0; }
+.beginner input[type="range"] {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  min-height: 32px;
+  padding: 0;
+  accent-color: var(--accent);
+}
 .beginner .choices { list-style: none; padding: 0; }
 .beginner .choices li {
   background: var(--card);

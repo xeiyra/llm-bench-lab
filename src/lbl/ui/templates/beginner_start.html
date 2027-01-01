@@ -36,6 +36,33 @@
     </label>
     <p class="hint">How much text the model can keep in mind at once, counted in tokens (a token is about three quarters of a word). More needs more memory. It is never made smaller than what you set here.</p>
 
+    {% if slider %}
+    <label>Most graphics memory (VRAM) the model may use
+      <input type="range" name="vram_limit_mb" id="vram-limit" min="{{ slider.min }}" max="{{ slider.max }}" step="{{ slider.step }}" value="{{ slider.value }}" data-total="{{ slider.total }}" aria-describedby="vram-limit-hint" oninput="showLimit()" onchange="checkLimit(this.form)">
+      <output id="vram-limit-text" for="vram-limit">{{ "%.1f" | format(slider.value / 1024) }} GB of {{ "%.1f" | format(slider.total / 1024) }} GB, leaves {{ "%.1f" | format((slider.total - slider.value) / 1024) }} GB for other programs</output>
+    </label>
+    <p class="hint" id="vram-limit-hint">Lower it if you use this computer for other things while the model runs: your desktop, browser and games need graphics memory too. Less for the model can make it slower.</p>
+    <script>
+      function showLimit() {
+        const slider = document.getElementById("vram-limit");
+        const total = Number(slider.dataset.total), value = Number(slider.value);
+        const gb = (mb) => (mb / 1024).toFixed(1) + " GB";
+        document.getElementById("vram-limit-text").textContent =
+          gb(value) + " of " + gb(total) + ", leaves " + gb(total - value) + " for other programs";
+        // What Start would send is still the old limit.
+        const start = document.getElementById("start-button");
+        if (start) start.disabled = true;
+      }
+      let limitTimer;
+      function checkLimit(form) {  // the arrow keys change it once per press
+        clearTimeout(limitTimer);
+        limitTimer = setTimeout(() => form.submit(), 600);
+      }
+    </script>
+    {% elif setup.vram_limit_mb %}
+    <input type="hidden" name="vram_limit_mb" value="{{ setup.vram_limit_mb }}">
+    {% endif %}
+
     <fieldset>
       <legend>How thorough</legend>
       <label><input type="radio" name="quick" value="0" {% if not setup.quick %}checked{% endif %} onchange="this.form.submit()"> Full: tries more settings</label>
@@ -43,7 +70,7 @@
     </fieldset>
 
     {% if improve %}
-    <p class="hint">Cache quality, memory use and everything else stay as your entry has them. Only speed settings are changed.</p>
+    <p class="hint">Cache quality and everything else stay as your entry has them. Only speed settings are changed.</p>
     {% else %}
     <details {% if setup.cache_quality != "q8_0" or setup.memory != "100" %}open{% endif %}>
       <summary>Options</summary>
@@ -57,7 +84,7 @@
       <p class="hint">The cache is the model's memory of the conversation so far. This sets how precisely it is stored.</p>
       <label>Memory use
         <select name="memory" onchange="this.form.submit()">
-          <option value="100" {% if setup.memory == "100" %}selected{% endif %}>Up to all free graphics memory (default)</option>
+          <option value="100" {% if setup.memory == "100" %}selected{% endif %}>Up to the limit above (default)</option>
           <option value="95" {% if setup.memory == "95" %}selected{% endif %}>Up to 95% of it — leaves some room</option>
           <option value="90" {% if setup.memory == "90" %}selected{% endif %}>Up to 90% of it — leaves more room</option>
           <option value="90-100" {% if setup.memory == "90-100" %}selected{% endif %}>Between 90% and 100% — skips settings that leave much unused</option>

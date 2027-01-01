@@ -27,8 +27,13 @@ from ..core.capability import CANONICAL_FLAGS, first_gpu
 from ..db.repo import list_builds, list_models
 from ..optimizer import estimate_experiment_seconds
 from ..optimizer.simple_search import ModelShape, Verdict, max_trials, next_step
-from ..placement import estimate_placement, read_model_header
-from .experiments import create_simple_experiment, simple_budgets
+from ..placement import (
+    estimate_for_model,
+    estimate_placement,
+    read_model_header,
+    resolve_budgets,
+)
+from .experiments import create_simple_experiment, numeric, simple_budgets
 from .llamaswap import (
     expand_cmd,
     load_config,
@@ -52,6 +57,9 @@ MEMORY_CHOICES: dict[str, dict[str, float] | None] = {
     "90": {"max_pct": 90},
     "90-100": {"min_pct": 90, "max_pct": 100},
 }
+# The graphics memory slider: its step and the least it offers.
+VRAM_LIMIT_STEP_MB = 512
+VRAM_LIMIT_MIN_MB = 1024
 # Where the copied command listens; llama-swap picks its own port.
 COMMAND_PORT = "8080"
 
@@ -79,6 +87,9 @@ class Setup:
     start: dict[str, Any] | None = None
     seconds: float | None = None
     cmd_sha: str | None = None
+    vram_limit_mb: int | None = None  # None: no limit beyond vram_max_mb
+    vram_max_mb: int | None = None  # the most a limit can be; None when unknown
+    vram_total_mb: int | None = None
 
 
 def llamaswap_models(config: Config) -> tuple[dict[str, Any], dict[str, Any]] | None:
@@ -163,12 +174,14 @@ def measured_card(builds: list[dict[str, Any]], config: Config) -> dict[str, Any
 
 def prepare(conn, config: Config, *, question: str = "new", model_id: int | None = None,
             entry: str | None = None, n_ctx: int | None = None, quick: bool = False,
-            cache_quality: str = "q8_0", memory: str = "100") -> Setup:
+            cache_quality: str = "q8_0", memory: str = "100",
+            vram_limit_mb: int | None = None) -> Setup:
     """Check one choice. Never raises for a bad choice: the reasons are in
     ``blockers``. Missing ``model_id``/``entry``/``n_ctx`` get the default."""
     setup = Setup(question="current" if question == "current" else "new", quick=quick,
                   cache_quality=cache_quality if cache_quality in CACHE_QUALITIES else "q8_0",
-                  memory=memory if memory in MEMORY_CHOICES else "100")
+                  memory=memory if memory in MEMORY_CHOICES else "100",
+                  vram_limit_mb=vram_limit_mb)
     models = usable_models(conn)
     builds = list_builds(conn)
     if setup.question == "current":
@@ -179,6 +192,20 @@ def prepare(conn, config: Config, *, question: str = "new", model_id: int | None
         setup.seconds = estimate_experiment_seconds(
             max_trials(setup.question == "new", quick), ["agent_replay"], 1, setup.n_ctx)
     return setup
+
+
+def _check_limit(setup: Setup, config: Config) -> None:
+    """Fill in how far the limit can go on the chosen card. A limit at the top
+    is no limit."""
+    info = next((d for d in setup.build.get("devices") or []
+                 if d.get("device") == setup.device), None)
+    budgets = resolve_budgets(config, info, config.proc_root)
+    if budgets is None:
+        return
+    setup.vram_total_mb = int(info["vram_mb"])
+    setup.vram_max_mb = budgets["vram_budget_mb"]
+    if setup.vram_limit_mb is not None and setup.vram_limit_mb >= setup.vram_max_mb:
+        setup.vram_limit_mb = None
 
 
 def _prepare_new(setup: Setup, config: Config, models: list[dict[str, Any]],
@@ -201,6 +228,7 @@ def _prepare_new(setup: Setup, config: Config, models: list[dict[str, Any]],
     if setup.device is None:
         setup.blockers.append("This llama.cpp build sees no graphics card.")
         return
+    _check_limit(setup, config)
     if setup.n_ctx < N_CTX_MIN:
         setup.blockers.append(f"The context size must be at least {N_CTX_MIN} tokens: the test "
                               "conversation does not fit in less.")
@@ -213,7 +241,7 @@ def _prepare_new(setup: Setup, config: Config, models: list[dict[str, Any]],
         setup.blockers.append("The model file is damaged or not a GGUF file the lab can read.")
         return
     band = MEMORY_CHOICES[setup.memory]
-    budgets = simple_budgets(config, build, setup.device, band)
+    budgets = simple_budgets(config, build, setup.device, band, setup.vram_limit_mb)
     start = build_start_point(
         model, vram_budget_mb=budgets["vram_budget_mb"] if budgets else float("inf"),
         ram_budget_mb=budgets["ram_budget_mb"] if budgets else float("inf"),
@@ -241,6 +269,13 @@ def _prepare_new(setup: Setup, config: Config, models: list[dict[str, Any]],
         if budgets["vram_floor_mb"] and not nothing_fits(0):
             setup.blockers.append("This model cannot fill 90% of the graphics memory. Choose "
                                   "another “Memory use” under Options.")
+        elif setup.vram_limit_mb is not None:
+            setup.blockers.append(
+                "By our estimate this model does not fit in "
+                f"{setup.vram_limit_mb / 1024:.1f} GB of graphics memory and the normal "
+                f"memory of this computer at a context of {setup.n_ctx} tokens. Raise the "
+                "graphics memory limit, or try a smaller context size, q4_0 under Options, or "
+                "a smaller model file.")
         else:
             setup.blockers.append(
                 "By our estimate this model does not fit in the memory of this computer at "
@@ -325,6 +360,7 @@ def _prepare_current(setup: Setup, config: Config, models: list[dict[str, Any]],
             "measures one card that the build lists).")
         return
     setup.device = device
+    _check_limit(setup, config)
     unsupported = llamacpp.unsupported_config_keys(settings, build.get("capabilities") or {})
     if unsupported:
         flags = ", ".join(CANONICAL_FLAGS[key]["llama-server"][-1] for key in unsupported)
@@ -350,6 +386,14 @@ def _prepare_current(setup: Setup, config: Config, models: list[dict[str, Any]],
     setup.start = {**settings, "n_ctx": setup.n_ctx}
     if extra:
         setup.start["extra_args"] = extra
+    if setup.vram_limit_mb is not None and not setup.blockers:
+        today = estimate_for_model(model, numeric(setup.start))
+        if today and today["vram_peak_mb"] > setup.vram_limit_mb:
+            setup.blockers.append(
+                f"By our estimate this entry uses {today['vram_peak_mb'] / 1024:.1f} GB of "
+                f"graphics memory, more than your limit of {setup.vram_limit_mb / 1024:.1f} GB. "
+                "Raise the limit, or use “Find settings for a model” to find settings that "
+                "stay under it.")
 
     if isinstance(block, dict) and block.get("env"):
         setup.notes.append("This entry sets environment variables (“env:”). They are not used "
@@ -377,6 +421,7 @@ def create(conn, config: Config, setup: Setup) -> int:
               else f"Improve: {setup.entry}"),
         device=setup.device, start=setup.start, new_model=new_model, quick=setup.quick,
         vram_band=MEMORY_CHOICES[setup.memory] if new_model else None,
+        vram_limit_mb=setup.vram_limit_mb,
         allow_igpu=bool(info.get("is_igpu")),
         info={"entry": setup.entry, "cmd_sha": setup.cmd_sha, "n_ctx": setup.n_ctx})
 

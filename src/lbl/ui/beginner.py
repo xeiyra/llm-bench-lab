@@ -102,7 +102,8 @@ def _queue_of(request: Request):
 @router.get("/start")
 def beginner_start(request: Request, question: str = "new", model_id: int | None = None,
                    entry: str | None = None, n_ctx: str = "", quick: bool = False,
-                   cache_quality: str = "q8_0", memory: str = "100"):
+                   cache_quality: str = "q8_0", memory: str = "100",
+                   vram_limit_mb: str = ""):
     """The choice before a measurement, checked by ``services.simple`` on every
     change; the Start button posts it to ``POST /api/experiments/simple``."""
     config = request.app.state.config
@@ -111,16 +112,26 @@ def beginner_start(request: Request, question: str = "new", model_id: int | None
         setup = simple.prepare(
             conn, config, question=question, model_id=model_id, entry=entry,
             n_ctx=int(n_ctx) if n_ctx.isdigit() and int(n_ctx) else None, quick=quick,
-            cache_quality=cache_quality, memory=memory)
+            cache_quality=cache_quality, memory=memory,
+            vram_limit_mb=(int(vram_limit_mb) if vram_limit_mb.isdecimal()
+                           and int(vram_limit_mb) else None))
         models = [_model_view(m) for m in simple.usable_models(conn)]
     finally:
         conn.close()
+    slider = None
+    if setup.vram_max_mb and setup.vram_max_mb > simple.VRAM_LIMIT_MIN_MB:
+        # A slider counts its steps from the low end, so that end is moved to
+        # make the top one of them.
+        step, low, top = simple.VRAM_LIMIT_STEP_MB, simple.VRAM_LIMIT_MIN_MB, setup.vram_max_mb
+        slider = {"min": low + (top - low) % step, "max": top, "step": step,
+                  "value": setup.vram_limit_mb or top, "total": setup.vram_total_mb}
     swap = simple.llamaswap_models(config)
     queue = _queue_of(request)
     holders = {h["kind"] for h in queue.gpu_holders()} if queue is not None else set()
     chosen_id = setup.model["id"] if setup.model else None
     return templates.TemplateResponse(request, "beginner_start.html", {
         "setup": setup,
+        "slider": slider,
         "models": models,
         "entries": [str(name) for name in swap[1]] if swap else [],
         "holders": sorted(holders),
@@ -130,6 +141,7 @@ def beginner_start(request: Request, question: str = "new", model_id: int | None
             "question": setup.question, "model_id": chosen_id, "entry": setup.entry,
             "n_ctx": setup.n_ctx, "quick": setup.quick,
             "cache_quality": setup.cache_quality, "memory": setup.memory,
+            "vram_limit_mb": setup.vram_limit_mb,
         },
     })
 

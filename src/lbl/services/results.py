@@ -37,6 +37,7 @@ from ..optimizer.simple_search import (
     MIN_FREE_VRAM_MIB,
     MIN_GAIN_PCT,
     max_trials,
+    model_vram_mib,
 )
 from ..ranking import rank_trials
 from ..taxonomy import RETRYABLE_FAILURE_REASONS, TERMINAL_FAIL_STATUSES, TERMINAL_STATUSES
@@ -326,6 +327,7 @@ def _runs(conn, trials: list[dict[str, Any]], vram_total: float | None
             **{m: metric_value(measured, m) for m in ("step_s", "tg_tps", "pp_tps")},
             "free_vram": None if peak is None or vram_total is None else vram_total - peak,
             "free_ram": memory.get("ram_min_available_mb"),
+            "used_vram": model_vram_mib(peak, trial.get("vram_baseline_mb")),
         })
     return out
 
@@ -343,6 +345,7 @@ def _side(runs: list[dict[str, Any]]) -> dict[str, str]:
         "pp_tps": value("pp_tps", statistics.median, "{:.0f} tokens/s"),
         "free_vram": value("free_vram", min, "{:.1f} GB", 1024),
         "free_ram": value("free_ram", min, "{:.1f} GB", 1024),
+        "used_vram": value("used_vram", max, "{:.1f} GB", 1024),
     }
 
 
@@ -350,8 +353,9 @@ def _final_side(runs: list[dict[str, Any]], settings: dict[str, Any]) -> dict[st
     return _side([run for run in runs if run["settings"] == settings][-3:])
 
 
-def _best_so_far(runs: list[dict[str, Any]]) -> dict[str, str] | None:
-    """The fastest run that kept the memory reserves (the first one, the
+def _best_so_far(runs: list[dict[str, Any]], limit: float | None = None
+                 ) -> dict[str, str] | None:
+    """The fastest run that kept the limit and the memory reserves (the first one, the
     starting point, sets them no tighter than itself)."""
     if not runs:
         return None
@@ -361,6 +365,7 @@ def _best_so_far(runs: list[dict[str, Any]]) -> dict[str, str] | None:
     min_ram = min(MIN_FREE_RAM_MIB, *([first["free_ram"]] if first["free_ram"]
                                       is not None else [MIN_FREE_RAM_MIB]))
     usable = [r for r in runs if r["step_s"] is not None
+              and (limit is None or r["used_vram"] is None or r["used_vram"] <= limit)
               and (r is first or ((r["free_vram"] is None or r["free_vram"] >= min_vram)
                                   and (r["free_ram"] is None or r["free_ram"] >= min_ram)))]
     if not usable:
@@ -406,7 +411,8 @@ def _outcome(verdict: dict[str, Any], new_model: bool,
                 "columns": []}
     if kind == "nothing_worked":
         return {"title": "Nothing worked",
-                "message": "The model did not run with any of the settings we tried.",
+                "message": "The model did not run with any of the settings we tried, or "
+                           "needed more memory than it may use.",
                 "next": "Choose a smaller context size, or q4_0 under Options (it needs less "
                         "memory), or a smaller model file. Close other programs that use the "
                         "graphics card. Then measure again.",
@@ -472,6 +478,8 @@ def simple_view(conn, config: Config, experiment: dict[str, Any],
         "outcome": None, "paste": None, "excerpt": None,
         "again": "/start?question=" + ("new" if new_model else "current"),
         "watch_statuses": sorted(t["status"] for t in trials),
+        "vram_limit": (f"{strategy['vram_limit_mb'] / 1024:.1f} GB"
+                       if strategy.get("vram_limit_mb") else None),
     }
 
     if verdict:
@@ -532,5 +540,5 @@ def simple_view(conn, config: Config, experiment: dict[str, Any],
         "doing": STAGES.get(now, ""), "done": len(counted), "most": most,
         "left": duration(left),
     }
-    view["best"] = _best_so_far(runs)
+    view["best"] = _best_so_far(runs, strategy.get("vram_limit_mb"))
     return view

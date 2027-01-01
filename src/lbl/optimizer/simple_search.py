@@ -40,13 +40,15 @@ class Trial:
     """One finished trial. ``settings`` exactly as :class:`Next` handed them
     out; ``ok`` False when it failed; ``score`` is ``benchmarks.step_seconds``
     (lower is better); free memory is the lowest measured, in MiB. None means
-    not measured: missing memory readings pass, a missing score does not."""
+    not measured: missing memory readings pass, a missing score does not.
+    ``over_limit``: it used more graphics memory than the owner allows."""
 
     settings: Settings
     ok: bool
     score: float | None = None
     free_vram_mib: float | None = None
     free_ram_mib: float | None = None
+    over_limit: bool = False
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,17 @@ class Verdict:
     best_score: float | None = None
 
 
+def model_vram_mib(peak: float | None, baseline: float | None) -> float | None:
+    """What the model itself used: the card's peak less what other programs
+    held before the start. None when either was not measured."""
+    return None if peak is None or baseline is None else max(0.0, peak - baseline)
+
+
+def over_limit(peak: float | None, baseline: float | None, limit: float | None) -> bool:
+    used = model_vram_mib(peak, baseline)
+    return limit is not None and used is not None and used > limit
+
+
 def max_trials(new_model: bool, quick: bool) -> int:
     """The most trials one search can ask for."""
     return (17 if quick else 29) + (START_RETRIES if new_model else 0)
@@ -101,11 +114,12 @@ class _Replay:
 
     def usable(self, trial: Trial) -> bool:
         """May win or be built on: it worked and, unless it is what already
-        runs today, kept both memory reserves."""
+        runs today, kept both memory reserves and the owner's limit."""
         if not trial.ok or trial.score is None:
             return False
         return trial.settings == self.current or (
-            (trial.free_vram_mib is None or trial.free_vram_mib >= self.min_vram)
+            not trial.over_limit
+            and (trial.free_vram_mib is None or trial.free_vram_mib >= self.min_vram)
             and (trial.free_ram_mib is None or trial.free_ram_mib >= self.min_ram))
 
     def lower_reserves(self) -> None:
