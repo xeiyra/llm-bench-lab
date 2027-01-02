@@ -1,6 +1,6 @@
 # Windows support: steps and results
 
-This records how the app was made to run on Windows and what was tested, in December 2026.
+This records how the app was made to run on Windows and what was tested, in December 2026 and January 2027.
 
 Test computer: Windows 11, Intel i9-13900K, 64 GB RAM, NVIDIA RTX 4080 Super with 16 GB of VRAM.
 
@@ -69,9 +69,59 @@ The server was started and stopped for each run, and none was left running.
 
 All five runs used the starting settings. For this model, Quick has nothing else to try: it only compares MTP settings, and this model file has no MTP. The run shows that the parts work together on Windows, not that these settings are the fastest.
 
+## 8. Run a Full search
+
+In January 2027, a Full search with the same model, context and llama.cpp build: 22 runs completed, 0 failed, in 37 minutes. All 4,007 graphics card readings had memory and power.
+
+| Result | Starting settings (fallback) | Settings it chose |
+|---|---|---|
+| Layers with experts in normal memory (`--n-cpu-moe`) | 25 | 18 |
+| Batch (`-b` and `-ub`) | 1024 | 2048 |
+| Time per step | 37.6 s | 30.6 s (23% faster) |
+| Answer speed | 57.2 tokens/s | 67.9 tokens/s |
+| Prompt speed | 696 tokens/s | 1,091 tokens/s |
+
+The search first tried 17 layers, the same starting settings as in step 7. Other programs were using about 1.4 GB more graphics memory than later, so only about 60 MiB stayed free and the step took 33.6 s. The search then fell back to 25 layers. The 23% is compared with that fallback: the result (30.6 s) is about the same as the Quick run in step 7 (30.5 s).
+
+- **Memory limit:** 15 and 16 layers were faster, but left only about 100 and 300 MiB of graphics memory free. The search keeps at least 512 MiB free, so it did not choose them.
+- **Other programs matter:** the search did not try 17 layers again after the other programs had freed that memory. Close them before measuring.
+
+## 9. Use a real llama-swap
+
+Tested with llama-swap v288 for Windows and the same model:
+
+| Test | Result |
+|---|---|
+| llama-swap starts the model from a config with a macro and paths with spaces | Loaded and answered |
+| Measure while llama-swap has the model loaded | Refused, and llama-swap kept running |
+| Measure while llama-swap is idle | Refused, and llama-swap kept running |
+| Press **Try again** after stopping llama-swap | Measuring started |
+| **Improve what I run now** (Quick) | 5 runs completed, 0 failed; it advised keeping the entry |
+| Entry the Full search suggested | llama-swap accepted it, loaded the model and answered |
+| Existing entry with two settings changed by the app's code | llama-swap accepted it, loaded the model and answered |
+
+The Quick run of **Improve what I run now** only measured the entry's own settings, because this model has no MTP. Step 10 is the Full run.
+
+## 10. Improve a llama-swap entry with a Full run
+
+The same entry as in step 9, this time with Full: 19 runs completed, 0 failed, in 30 minutes. All 3,284 graphics card readings had memory and power. The app advised switching.
+
+| Result | Entry before | Entry it suggested |
+|---|---|---|
+| Layers with experts in normal memory (`--n-cpu-moe`) | 24 | 18 |
+| Time per step | 33.6 s | 29.1 s (15% faster) |
+| Answer speed | 62.5 tokens/s | 71.6 tokens/s |
+| Prompt speed | 901 tokens/s | 1,103 tokens/s |
+
+- **Only one setting changed.** Batch 2048 was already in the entry and stayed the fastest. The rest of the entry was kept, and its macro was written out.
+- **Memory limit:** 17 layers took 28.4 s per step but left about 440 MiB of graphics memory free, below the 512 MiB the app keeps.
+- **Quick and Full disagree here.** In step 9, Quick advised keeping this same entry, because it had nothing else to compare it with. For a model without MTP, use Full.
+
+llama-swap accepted the entry copied from the results page, loaded the model and answered.
+
+Steps 8 to 10 needed no changes to the code.
+
 ## Not tested yet
 
-- A Full search on Windows, which compares different settings
 - NVIDIA readings on Linux
 - AMD and Intel cards on Windows
-- A real llama-swap on Windows
