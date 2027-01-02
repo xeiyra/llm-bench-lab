@@ -5,6 +5,27 @@ on:
   pull_request:
 
 jobs:
+  # Windows is slow, and text files and shell scripts cannot break it. Anything
+  # not listed here runs there too, also when the comparison is not possible.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.files.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          windows=true
+          if files=$(git diff --name-only --no-renames "$BASE" HEAD) && [ -n "$files" ]; then
+            echo "$files"
+            grep -qvE '(\.md|\.sh|^LICENSE|^\.gitignore|^\.github/dependabot\.yml)$' <<< "$files" || windows=false
+          fi
+          echo "windows=$windows" | tee -a "$GITHUB_OUTPUT"
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -18,6 +39,8 @@ jobs:
       - run: uv run pytest -q
 
   windows:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
