@@ -84,6 +84,13 @@ def test_a_relative_program_counts_from_the_config_folder(tmp_path):
     assert "another llama-server" not in page(env, "/start", question="current")
 
 
+def test_advanced_view_leads_back_to_the_simple_one(tmp_path):
+    env = make_env(tmp_path)
+    assert 'href="/ui"' in page(env, "/")
+    for path in ("/ui", "/ui/builder", "/ui/models", "/ui/builds", "/ui/compare", "/ui/settings"):
+        assert '<a href="/">← Simple view</a>' in page(env, path), path
+
+
 # ------------------------------------------------------------- start: new
 
 
