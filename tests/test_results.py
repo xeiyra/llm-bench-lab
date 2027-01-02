@@ -548,6 +548,24 @@ def test_simple_keep_shows_current_and_best_side_by_side(tmp_path):
     assert "-b 1024" in block(text, "command-text")
 
 
+@pytest.mark.parametrize("question, said", [
+    ("current", ["<h1>Only your current settings were measured</h1>", "Measure again with Full"]),
+    ("new", ["<h1>Use these settings</h1>", "Full may find faster ones"]),
+])
+def test_quick_without_mtp_does_not_claim_a_comparison(tmp_path, question, said):
+    """Quick only compares MTP settings, so here it measures one set of settings."""
+    env = make_env(tmp_path, moe=False, cmd="{server} -m {model} --port ${PORT} -c 16384")
+    searched(env, question=question, quick=True)
+    text = simple_page(env)
+    for expected in ("Quick has no other settings to try for this model", *said):
+        assert expected in text
+    for claim in ("Nothing we tried", "nothing to change", "already the fastest"):
+        assert claim not in text
+
+    searched(env, question=question)  # Full compares batch sizes
+    assert "no other settings" not in simple_page(env).lower()
+
+
 @pytest.mark.parametrize("choice, title, advice", [
     ({"question": "current"}, "Your current settings did not run",
      "Start this model the way you normally do"),

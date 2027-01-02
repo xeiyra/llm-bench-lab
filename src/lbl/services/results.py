@@ -394,9 +394,10 @@ def _setting_rows(columns: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
-def _outcome(verdict: dict[str, Any], new_model: bool,
-             swap_file: str | None) -> dict[str, Any]:
-    """Headline, explanation, what to do next and the compared columns."""
+def _outcome(verdict: dict[str, Any], new_model: bool, swap_file: str | None, *,
+             quick: bool, compared: bool) -> dict[str, Any]:
+    """Headline, explanation, what to do next and the compared columns.
+    ``compared``: settings other than the starting ones were tried."""
     kind = verdict["kind"]
     start, chosen = verdict["start_settings"], verdict.get("settings")
     gain = verdict.get("gain_pct")
@@ -418,9 +419,14 @@ def _outcome(verdict: dict[str, Any], new_model: bool,
                         "graphics card. Then measure again.",
                 "columns": []}
     columns = [("Starting settings" if new_model else "What you run now", start)]
+    only = ("Quick has no other settings to try for this model" if quick
+            else "No other settings fit in the memory they may use")
     if kind == "use":
         title = "Use these settings"
-        if chosen == start:
+        if not compared:
+            message = (f"{only}, so these are the starting settings."
+                       + (" Full may find faster ones." if quick else ""))
+        elif chosen == start:
             message = ("The starting settings were already the fastest, or nothing was "
                        "faster than them.")
         elif gain is None:
@@ -441,6 +447,11 @@ def _outcome(verdict: dict[str, Any], new_model: bool,
         then = (f"Replace this model's entry in {swap_file} with the one below, then let "
                 "llama-swap reload." if swap_file
                 else "Start the model with the command below instead.")
+    elif not compared:
+        title = "Only your current settings were measured"
+        message = f"{only}, so there was nothing to compare them with."
+        then = ("Measure again with Full to see whether something is faster." if quick
+                else "Keep your current settings.")
     else:
         title = "Keep your current settings"
         best = verdict.get("best_settings")
@@ -490,7 +501,10 @@ def simple_view(conn, config: Config, experiment: dict[str, Any],
                 config, experiment, get_build(conn, experiment["build_id"]),
                 get_model(conn, experiment["model_ids"][0]), verdict["settings"],
                 verdict["start_settings"])
-        outcome = _outcome(verdict, new_model, (view["paste"] or {}).get("path"))
+        tried = [_settings_of(trial) for trial in trials]
+        outcome = _outcome(verdict, new_model, (view["paste"] or {}).get("path"),
+                           quick=bool(strategy.get("quick")),
+                           compared=any(settings != tried[0] for settings in tried))
         columns = outcome.pop("columns")
         outcome["kind"] = verdict["kind"]
         outcome["titles"] = [title for title, _settings in columns]
