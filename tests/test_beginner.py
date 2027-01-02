@@ -102,13 +102,13 @@ def test_start_new_shows_model_context_options_and_time(tmp_path):
     assert "This takes up to about 4.2 hours" in text
     assert "Start measuring" in text and "/api/experiments/simple" in text
     assert '<details >' in text  # options closed by default
-    assert '<option value="q8_0" selected>' in text and '<option value="100" selected>' in text
+    assert '<option value="q8_0" selected>' in text and "Graphics memory: " in text
     assert "No llama-swap" not in text
 
     chosen = page(env, "/start", model_id=env["model_id"], n_ctx="16384", quick=1,
-                  cache_quality="q4_0", memory="95")
+                  cache_quality="q4_0")
     assert 'value="16384"' in chosen and '<details open>' in chosen
-    assert '<option value="q4_0" selected>' in chosen and '<option value="95" selected>' in chosen
+    assert '<option value="q4_0" selected>' in chosen
     assert '"quick": true' in chosen and '"cache_quality": "q4_0"' in chosen
 
 
@@ -141,26 +141,27 @@ def test_start_new_says_when_the_model_cannot_fit(tmp_path):
     assert "does not fit in the memory" in prepare(env).blockers[0]
 
 
-def test_start_new_says_when_the_memory_choice_cannot_be_reached(tmp_path):
+def test_start_new_says_when_the_minimum_cannot_be_reached(tmp_path):
     env = make_env(tmp_path, cmd=None)
     assert prepare(env).blockers == []
-    assert "cannot fill 90%" in prepare(env, memory="90-100").blockers[0]
+    assert "use at least 13.9 GB" in prepare(env, vram_min_mb=14270).blockers[0]
 
 
 def test_new_settings_start_with_the_chosen_memory_and_context(tmp_path):
     env = make_env(tmp_path, cmd=None)
-    create(env, n_ctx=12000, memory="90", cache_quality="f16")
+    create(env, n_ctx=12000, vram_limit_mb=14000, vram_min_mb=600, cache_quality="f16")
     conn = database(env)
     try:
         strategy = get_experiment(conn, env["experiment_id"])["strategy"]
     finally:
         conn.close()
     assert strategy["start"]["n_ctx"] == 12000 and strategy["start"]["type_k"] == "f16"
-    assert strategy["budgets"]["vram_budget_mb"] == pytest.approx((VRAM_MB - 512) * 0.90)
+    assert strategy["budgets"]["vram_budget_mb"] == 14000
+    assert strategy["budgets"]["vram_floor_mb"] == 600
 
 
-def slider(text: str) -> dict[str, int]:
-    tag = re.search(r'<input type="range"[^>]*>', text).group(0)
+def slider(text: str, name: str = "vram_limit_mb") -> dict[str, int]:
+    tag = re.search(rf'<input type="range" name="{name}"[^>]*>', text).group(0)
     return {k: int(v) for k, v in re.findall(r'(min|max|step|value)="(\d+)"', tag)}
 
 
@@ -182,8 +183,26 @@ def test_start_has_a_graphics_memory_slider(tmp_path, question):
         assert '"vram_limit_mb": null' in text
 
 
+def test_start_has_a_slider_for_the_least_graphics_memory(tmp_path):
+    env = make_env(tmp_path)
+    text = page(env, "/start")
+    least, most = slider(text, "vram_min_mb"), slider(text)
+    assert least["value"] == least["min"] < least["step"] and least["max"] == most["max"]
+    assert (most["min"] - least["min"]) % least["step"] == 0  # both stop at the same values
+    assert "No minimum" in text and "up to 15.5 GB" in text
+    # What the page sends when nobody touched it.
+    assert '"vram_min_mb": null' in page(env, "/start", vram_min_mb=least["min"])
+
+    text = page(env, "/start", vram_limit_mb=8176, vram_min_mb=1008)
+    assert '"vram_min_mb": 1008' in text and "1.0 GB to 8.0 GB" in text
+    # Never above the other one; without meaning for an existing entry.
+    both = page(env, "/start", vram_limit_mb=8176, vram_min_mb=12272)
+    assert slider(both, "vram_min_mb")["value"] == slider(both)["value"] == 8176
+    assert '"vram_min_mb": null' in page(env, "/start", question="current", vram_min_mb=1008)
+
+
 @pytest.mark.parametrize("question, advice", [
-    ("new", "Raise the graphics memory limit"),
+    ("new", "Raise the limit under “Graphics memory”"),
     ("current", "more than your limit of 0.1 GB"),
 ])
 def test_start_says_when_the_limit_is_too_low(tmp_path, question, advice):
@@ -221,7 +240,7 @@ def test_start_current_shows_the_entry_with_its_own_context(tmp_path):
     assert 'value="16384"' in text
     assert "environment variables" in text and "not used while measuring" in text
     assert "names no graphics card. It is measured on ROCm0" in text
-    assert "Options" not in text and 'name="memory"' not in text
+    assert "Options" not in text and 'name="vram_min_mb"' not in text
     assert "Start measuring" in text
 
 

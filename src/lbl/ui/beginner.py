@@ -99,11 +99,15 @@ def _queue_of(request: Request):
     return getattr(request.app.state, "queue", None)
 
 
+def _positive(text: str) -> int | None:
+    return int(text) if text.isdecimal() and int(text) else None
+
+
 @router.get("/start")
 def beginner_start(request: Request, question: str = "new", model_id: int | None = None,
                    entry: str | None = None, n_ctx: str = "", quick: bool = False,
-                   cache_quality: str = "q8_0", memory: str = "100",
-                   vram_limit_mb: str = ""):
+                   cache_quality: str = "q8_0", vram_limit_mb: str = "",
+                   vram_min_mb: str = ""):
     """The choice before a measurement, checked by ``services.simple`` on every
     change; the Start button posts it to ``POST /api/experiments/simple``."""
     config = request.app.state.config
@@ -111,10 +115,9 @@ def beginner_start(request: Request, question: str = "new", model_id: int | None
     try:
         setup = simple.prepare(
             conn, config, question=question, model_id=model_id, entry=entry,
-            n_ctx=int(n_ctx) if n_ctx.isdigit() and int(n_ctx) else None, quick=quick,
-            cache_quality=cache_quality, memory=memory,
-            vram_limit_mb=(int(vram_limit_mb) if vram_limit_mb.isdecimal()
-                           and int(vram_limit_mb) else None))
+            n_ctx=_positive(n_ctx), quick=quick,
+            cache_quality=cache_quality, vram_limit_mb=_positive(vram_limit_mb),
+            vram_min_mb=_positive(vram_min_mb))
         models = [_model_view(m) for m in simple.usable_models(conn)]
     finally:
         conn.close()
@@ -124,7 +127,9 @@ def beginner_start(request: Request, question: str = "new", model_id: int | None
         # make the top one of them.
         step, low, top = simple.VRAM_LIMIT_STEP_MB, simple.VRAM_LIMIT_MIN_MB, setup.vram_max_mb
         slider = {"min": low + (top - low) % step, "max": top, "step": step,
-                  "value": setup.vram_limit_mb or top, "total": setup.vram_total_mb}
+                  "value": setup.vram_limit_mb or top,
+                  "least_min": top % step, "least": setup.vram_min_mb or top % step,
+                  "total": setup.vram_total_mb}
     swap = simple.llamaswap_models(config)
     queue = _queue_of(request)
     holders = {h["kind"] for h in queue.gpu_holders()} if queue is not None else set()
@@ -140,8 +145,8 @@ def beginner_start(request: Request, question: str = "new", model_id: int | None
         "request_body": {
             "question": setup.question, "model_id": chosen_id, "entry": setup.entry,
             "n_ctx": setup.n_ctx, "quick": setup.quick,
-            "cache_quality": setup.cache_quality, "memory": setup.memory,
-            "vram_limit_mb": setup.vram_limit_mb,
+            "cache_quality": setup.cache_quality, "vram_limit_mb": setup.vram_limit_mb,
+            "vram_min_mb": setup.vram_min_mb,
         },
     })
 

@@ -21,23 +21,21 @@ from ..placement import estimate_placement, read_model_header, resolve_budgets
 
 
 def simple_budgets(app_config: Config, build: dict[str, Any], device: str,
-                   vram_band: dict[str, float] | None = None,
-                   vram_limit_mb: int | None = None) -> dict[str, float] | None:
+                   vram_limit_mb: int | None = None,
+                   vram_min_mb: int | None = None) -> dict[str, float] | None:
     """The memory limits of a simple search: the VRAM and RAM budgets less the
-    margin, VRAM cut to the owner's limit and then narrowed to the memory-use
-    choice. None when unknown."""
+    margin, VRAM between the owner's two limits. None when unknown."""
     entry = next((d for d in build.get("devices") or [] if d.get("device") == device), None)
     budgets = resolve_budgets(app_config, entry, app_config.proc_root)
     if budgets is None:
         return None
-    band = vram_band or {}
     margin = app_config.placement_margin_mb
     vram = budgets["vram_budget_mb"]
     if vram_limit_mb is not None:
         vram = min(vram, vram_limit_mb)
     vram -= margin
-    return {"vram_budget_mb": vram * band.get("max_pct", 100) / 100,
-            "vram_floor_mb": vram * band.get("min_pct", 0) / 100,
+    return {"vram_budget_mb": vram,
+            "vram_floor_mb": min(vram_min_mb or 0, vram),
             "ram_budget_mb": budgets["ram_budget_mb"] - margin}
 
 
@@ -50,16 +48,16 @@ def numeric(start: dict[str, Any]) -> dict[str, Any]:
 def create_simple_experiment(conn, app_config: Config, *, name: str, build_id: int,
                              model_id: int, device: str, start: dict[str, Any],
                              new_model: bool, quick: bool,
-                             vram_band: dict[str, float] | None = None,
                              vram_limit_mb: int | None = None,
+                             vram_min_mb: int | None = None,
                              allow_igpu: bool = False,
                              info: dict[str, Any] | None = None) -> int:
     """Create a ``simple`` experiment (plan-simple-mode phase 5) holding
     everything the search needs to replay after a restart; start it with
     ``QueueService.enqueue_simple``. ``start``: ``build_start_point``'s settings,
-    or ``split_command``'s for a current entry, with ``n_ctx``. ``vram_band``:
-    ``min_pct``/``max_pct`` of the VRAM budget, the memory-use choice.
-    ``vram_limit_mb``: the most VRAM the model may use, None for no limit.
+    or ``split_command``'s for a current entry, with ``n_ctx``.
+    ``vram_limit_mb``/``vram_min_mb``: the most VRAM the model may use and the
+    least it should (by the estimate), None for no limit.
     ``info``: what the results page needs to know, not read by the search."""
     build = get_build(conn, build_id)
     model = get_model(conn, model_id)
@@ -73,7 +71,7 @@ def create_simple_experiment(conn, app_config: Config, *, name: str, build_id: i
     start = {key: value for key, value in numeric(start).items()
              if key not in ("device", "modules")}
     entry = next((d for d in build.get("devices") or [] if d.get("device") == device), None)
-    budgets = simple_budgets(app_config, build, device, vram_band, vram_limit_mb)
+    budgets = simple_budgets(app_config, build, device, vram_limit_mb, vram_min_mb)
     if budgets is not None:
         if not new_model:
             # No tighter than what runs today, by the same estimate.

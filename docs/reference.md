@@ -43,7 +43,7 @@ Queue and trials:
 Experiments:
 
 - `GET/POST/PATCH /api/experiments`, `DELETE /api/experiments/{id}`
-- `POST /api/experiments/simple` — `{question: new|current, model_id | entry, n_ctx, quick, cache_quality, memory, vram_limit_mb}`, where `vram_limit_mb` is the most graphics memory the model may use in MiB (leave it out for no limit); creates the experiment and starts the search; 400 with the reason when the choice cannot be measured
+- `POST /api/experiments/simple` — `{question: new|current, model_id | entry, n_ctx, quick, cache_quality, vram_limit_mb, vram_min_mb}`, where the last two are the most graphics memory the model may use and, for `new`, the least it should use, in MiB (leave them out for no limit); creates the experiment and starts the search; 400 with the reason when the choice cannot be measured
 - `POST /api/experiments/{id}/start|pause|resume|cancel` — `start` queues one trial per entry in `configs`
 - `POST /api/experiments/estimate` — memory estimate for candidate configs, nothing is run
 - `GET /api/presets` — the starter presets in `lbl/presets/`

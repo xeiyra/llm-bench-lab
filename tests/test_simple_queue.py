@@ -88,8 +88,8 @@ def write_model(model_dir: Path) -> None:
 def make_search(tmp_path: Path, *, start: dict[str, Any] | None = None,
                 new_model: bool = True, quick: bool = False,
                 capabilities: dict | None = None,
-                vram_band: dict[str, float] | None = None,
                 vram_limit_mb: int | None = None,
+                vram_min_mb: int | None = None,
                 config_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     env = seed_env(tmp_path, with_trial=False, config_overrides=config_overrides)
     config = env["config"]
@@ -104,8 +104,8 @@ def make_search(tmp_path: Path, *, start: dict[str, Any] | None = None,
         env["experiment_id"] = create_simple_experiment(
             conn, config, name="simple", build_id=build_id, model_id=model_id,
             device="ROCm0", start=NEW_START if start is None else start,
-            new_model=new_model, quick=quick, vram_band=vram_band,
-            vram_limit_mb=vram_limit_mb)
+            new_model=new_model, quick=quick, vram_limit_mb=vram_limit_mb,
+            vram_min_mb=vram_min_mb)
     finally:
         conn.close()
     return env
@@ -280,20 +280,15 @@ def test_current_settings_estimated_over_budget_still_run(tmp_path):
     assert read(env)[1] == []  # ruled out by the estimate, so no trial
 
 
-def test_memory_choice_scales_the_budget(tmp_path):
-    env = make_search(tmp_path, vram_band={"min_pct": 90, "max_pct": 95})
-    budgets = read(env)[0]["strategy"]["budgets"]
-    assert budgets["vram_budget_mb"] == pytest.approx((VRAM_MB - 512) * 0.95)
-    assert budgets["vram_floor_mb"] == pytest.approx((VRAM_MB - 512) * 0.90)
-
-
-def test_vram_limit_caps_the_budget_before_the_memory_choice(tmp_path):
-    env = make_search(tmp_path / "new", vram_limit_mb=8000, vram_band={"max_pct": 90})
+def test_memory_limits_set_the_budget(tmp_path):
+    env = make_search(tmp_path / "both", vram_limit_mb=8000, vram_min_mb=6000)
     strategy = read(env)[0]["strategy"]
     assert strategy["vram_limit_mb"] == 8000
-    assert strategy["budgets"]["vram_budget_mb"] == pytest.approx(7200)
+    assert strategy["budgets"]["vram_budget_mb"] == 8000
+    assert strategy["budgets"]["vram_floor_mb"] == 6000
     env = make_search(tmp_path / "high", vram_limit_mb=VRAM_MB * 2)
-    assert read(env)[0]["strategy"]["budgets"]["vram_budget_mb"] == VRAM_MB - 512
+    budgets = read(env)[0]["strategy"]["budgets"]
+    assert (budgets["vram_budget_mb"], budgets["vram_floor_mb"]) == (VRAM_MB - 512, 0)
 
 
 @pytest.mark.parametrize("new_model", [True, False])
