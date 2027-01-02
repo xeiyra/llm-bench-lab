@@ -47,13 +47,13 @@
     <details id="memory" {% if setup.vram_limit_mb or setup.vram_min_mb %}open{% endif %}>
       <summary>Graphics memory: <span id="memory-now">{% if setup.vram_min_mb %}{{ gb(slider.least) }} to {{ gb(slider.value) }}{% else %}up to {{ gb(slider.value) }}{% endif %}</span></summary>
       <label>Most the model may use
-        <input type="range" name="vram_limit_mb" id="vram-most" min="{{ slider.min }}" max="{{ slider.max }}" step="{{ slider.step }}" value="{{ slider.value }}" data-total="{{ slider.total }}" aria-describedby="vram-most-hint" oninput="showMemory()" onchange="checkMemory(this.form)">
+        <input type="range" name="vram_limit_mb" id="vram-most" min="{{ slider.min }}" max="{{ slider.max }}" step="{{ slider.step }}" value="{{ slider.value }}" data-total="{{ slider.total }}" aria-describedby="vram-most-hint" oninput="showMemory()" onchange="checkMemory()">
         <output id="vram-most-text" for="vram-most">{{ gb(slider.value) }} of {{ gb(slider.total) }}, leaves {{ gb(slider.total - slider.value) }} for other programs</output>
       </label>
       <p class="hint" id="vram-most-hint">Graphics memory (VRAM) is the memory on your graphics card. Lower this if you use the computer for other things while the model runs: your desktop, browser and games need some too. Less for the model can make it slower.</p>
       {% if not improve %}
       <label>Least the model should use
-        <input type="range" name="vram_min_mb" id="vram-least" min="{{ slider.least_min }}" max="{{ slider.max }}" step="{{ slider.step }}" value="{{ slider.least }}" aria-describedby="vram-least-hint" oninput="showMemory()" onchange="checkMemory(this.form)">
+        <input type="range" name="vram_min_mb" id="vram-least" min="{{ slider.least_min }}" max="{{ slider.max }}" step="{{ slider.step }}" value="{{ slider.least }}" aria-describedby="vram-least-hint" oninput="showMemory()" onchange="checkMemory()">
         <output id="vram-least-text" for="vram-least">{% if setup.vram_min_mb %}{{ gb(slider.least) }}{% else %}No minimum{% endif %}</output>
       </label>
       <p class="hint" id="vram-least-hint">Raise this to skip settings that leave much of the graphics memory unused. You rarely need it: the search looks for the fastest settings either way.</p>
@@ -61,10 +61,14 @@
     </details>
     <script>
       const memory = document.getElementById("memory");
-      // Every change loads the page again: keep the section open meanwhile.
+      // The other choices load the page again: keep the section open meanwhile.
       if (sessionStorage.getItem("memory-open")) memory.open = true;
       memory.addEventListener("toggle", () => sessionStorage.setItem("memory-open", memory.open ? "1" : ""));
+      let memoryTimer, memoryRequest;
       function showMemory() {
+        // A check that is under way is about the old choice.
+        clearTimeout(memoryTimer);
+        if (memoryRequest) memoryRequest.abort();
         const show = (id, text) => { document.getElementById(id).textContent = text; };
         const gb = (mb) => (mb / 1024).toFixed(1) + " GB";
         const most = document.getElementById("vram-most"), least = document.getElementById("vram-least");
@@ -78,10 +82,26 @@
         const start = document.getElementById("start-button");
         if (start) start.disabled = true;
       }
-      let memoryTimer;
-      function checkMemory(form) {  // the arrow keys change it once per press
+      function checkMemory() {  // the arrow keys change it once per press
         clearTimeout(memoryTimer);
-        memoryTimer = setTimeout(() => form.submit(), 600);
+        memoryTimer = setTimeout(loadCheck, 400);
+      }
+      // Only what is below the form is replaced, so a slider someone already
+      // holds stays where it is and the page does not flash.
+      async function loadCheck() {
+        const form = document.getElementById("choice");
+        const url = "/start?" + new URLSearchParams(new FormData(form));
+        const request = memoryRequest = new AbortController();
+        try {
+          const response = await fetch(url, { signal: request.signal });
+          if (!response.ok) throw new Error(response.statusText);
+          const page = new DOMParser().parseFromString(await response.text(), "text/html");
+          if (request.signal.aborted) return;
+          document.getElementById("check").replaceWith(page.getElementById("check"));
+          history.replaceState(null, "", url);
+        } catch (e) {
+          if (!request.signal.aborted) form.submit();  // the page then shows what is wrong
+        }
       }
     </script>
     {% else %}
@@ -107,6 +127,7 @@
     <noscript><p><button type="submit">Check these choices</button></p></noscript>
   </form>
 
+  <div id="check">
   {% if holders %}
   <p class="warning">
     {% if "llama-swap" in holders %}llama-swap is running and uses the graphics card.{% else %}Another program ({{ holders | join(", ") }}) is using the graphics card.{% endif %}
@@ -126,6 +147,8 @@
   <p><button type="button" id="start-button" onclick="startMeasuring()">Start measuring</button></p>
   <p id="start-note"></p>
   <script type="application/json" id="choice-body">{{ request_body | tojson }}</script>
+  {% endif %}
+  </div>
   <script>
     async function startMeasuring() {
       const note = document.getElementById("start-note");
@@ -146,6 +169,5 @@
       }
     }
   </script>
-  {% endif %}
 {% endif %}
 {% endblock %}

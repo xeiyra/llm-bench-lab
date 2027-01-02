@@ -201,6 +201,18 @@ def test_start_has_a_slider_for_the_least_graphics_memory(tmp_path):
     assert '"vram_min_mb": null' in page(env, "/start", question="current", vram_min_mb=1008)
 
 
+@pytest.mark.parametrize("limit", [None, 100])
+def test_sliders_can_replace_the_check_without_a_reload(tmp_path, limit):
+    """They swap ``#check`` for the new page's. So it holds all that depends on
+    the choice, and no slider and no code: a swapped-in script never runs."""
+    text = page(make_env(tmp_path), "/start", **({"vram_limit_mb": limit} if limit else {}))
+    check = text.split('<div id="check">')[1].split("</div>")[0]
+    assert ('class="blocker"' in check) == (limit is not None)
+    assert ('id="choice-body"' in check and 'id="start-button"' in check) == (limit is None)
+    assert "range" not in check and "function" not in check
+    assert "function startMeasuring" in text
+
+
 @pytest.mark.parametrize("question, advice", [
     ("new", "Raise the limit under “Graphics memory”"),
     ("current", "more than your limit of 0.1 GB"),
