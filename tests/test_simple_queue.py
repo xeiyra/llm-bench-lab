@@ -28,7 +28,7 @@ from lbl.db.repo import (
     upsert_model,
 )
 from lbl.main import create_app
-from lbl.runner import lifecycle, local
+from lbl.runner import local
 from lbl.runner import queue as queue_module
 from lbl.runner.base import TrialResult, utcnow
 from lbl.runner.queue import QueueService
@@ -523,8 +523,6 @@ def test_server_latency_depths_do_not_reject_other_modules(modules):
 
 def test_search_through_the_local_runner(tmp_path, monkeypatch):
     """A current setup that leaves 200 MiB VRAM: real telemetry, real module."""
-    monkeypatch.setattr(lifecycle, "HEALTH_POLL_INTERVAL_S", 0.05)
-    monkeypatch.setattr(lifecycle, "BASELINE_SETTLE_S", 0.0)
     # Samples must be on disk when the runner checks constraints, as in a long run.
     monkeypatch.setattr(local, "SAMPLE_FLUSH_INTERVAL_S", 0.01)
     env = make_search(tmp_path, new_model=False, quick=True,

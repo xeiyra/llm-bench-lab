@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from lbl.core import hostos
+from lbl.runner import lifecycle
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # scripts/compat.py is stdlib-only and importable as a plain module.
@@ -17,6 +18,14 @@ def clean_lbl_env(monkeypatch):
     for key in list(os.environ):
         if key.startswith("LBL_"):
             monkeypatch.delenv(key, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def short_waits(monkeypatch):
+    """The stand-in servers start at once and hold no graphics memory, so the
+    pauses a real one needs only cost time."""
+    monkeypatch.setattr(lifecycle, "HEALTH_POLL_INTERVAL_S", 0.05)
+    monkeypatch.setattr(lifecycle, "BASELINE_SETTLE_S", 0.0)
 
 
 @pytest.fixture

@@ -20,7 +20,7 @@ from lbl.config import Config
 from lbl.core import hostos
 from lbl.db.repo import get_build, get_experiment, get_model, list_trials
 from lbl.main import create_app
-from lbl.runner import lifecycle, local
+from lbl.runner import local
 from lbl.runner.queue import QueueService
 from lbl.services import simple
 from lbl.services.events import EventBus
@@ -321,8 +321,6 @@ def test_start_button_creates_and_starts(tmp_path):
 def test_unknown_arguments_reach_the_measured_command(tmp_path, monkeypatch):
     """Through the real runner and the fake llama-server: the server command
     carries the entry's own options, and the stored trials replay to a result."""
-    monkeypatch.setattr(lifecycle, "HEALTH_POLL_INTERVAL_S", 0.05)
-    monkeypatch.setattr(lifecycle, "BASELINE_SETTLE_S", 0.0)
     monkeypatch.setattr(local, "SAMPLE_FLUSH_INTERVAL_S", 0.01)
     env = make_env(tmp_path, moe=False, cmd=(
         "{server} -m {model} --port ${PORT} -c 16384 --temp 0.7 --no-mmap "
