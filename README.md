@@ -71,7 +71,8 @@ The app looks for llama.cpp builds and models at its first start. After you add 
 | "This llama.cpp build sees no graphics card" | Run `llama-bench --list-devices`. If your card is not listed, build llama.cpp with support for it. |
 | "llama-swap is running" or "Another program is using the graphics card" | Stop that program, then press **Try again** on the results page. |
 | "does not fit in the memory" | Choose a smaller context size, `q4_0` under Options, or a smaller model file. |
-| "Another program uses port 8310" | Set `bind_port` in `config.toml` to another number. |
+| "Another program uses port 8310" | Start with another number, for example `./start.sh --port 9000`, or set `bind_port` in `config.toml`. |
+| "llm-bench-lab is already running on another port" | Only one can run at a time. Press Ctrl+C in the terminal of the first one. |
 
 ## Uninstall
 

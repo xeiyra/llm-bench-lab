@@ -64,7 +64,7 @@ Results:
 | key | env | default |
 |---|---|---|
 | `bind_host` | `LBL_BIND_HOST` | `127.0.0.1` |
-| `bind_port` | `LBL_BIND_PORT` | `8310` |
+| `bind_port` | `LBL_BIND_PORT`, or `--port` of `start.sh` and `start.ps1` | `8310` |
 | `data_dir` | `LBL_DATA_DIR` | `data` |
 | `engines_dir` | `LBL_ENGINES_DIR` | `~/llama.cpp` |
 | `model_roots` | `LBL_MODEL_ROOTS` (comma list) | `["~/models"]` |
