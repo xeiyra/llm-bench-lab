@@ -9,12 +9,12 @@
 {% if not improve and not models %}
   <p>No models yet — <a href="/ui/models">add one</a>, then come back.</p>
 {% else %}
-  <form method="get" action="/start" id="choice">
+  <form method="get" action="/start" id="choice" autocomplete="off">
     <input type="hidden" name="question" value="{{ setup.question }}">
     {% if improve %}
       {% if entries %}
       <label>Entry in your llama-swap config
-        <select name="entry" onchange="this.form.n_ctx.value=''; this.form.submit()">
+        <select name="entry" onchange="this.form.n_ctx.value=''">
           {% for name in entries %}
           <option value="{{ name }}" {% if name == setup.entry %}selected{% endif %}>{{ name }}</option>
           {% endfor %}
@@ -23,7 +23,7 @@
       {% endif %}
     {% else %}
       <label>Model
-        <select name="model_id" onchange="this.form.n_ctx.value=''; this.form.submit()">
+        <select name="model_id" onchange="this.form.n_ctx.value=''">
           {% for model in models %}
           <option value="{{ model.id }}" {% if setup.model and model.id == setup.model.id %}selected{% endif %}>{{ model.name }} — {{ model.size_label }}</option>
           {% endfor %}
@@ -32,82 +32,39 @@
     {% endif %}
 
     <label>Context size
-      <input type="number" name="n_ctx" min="{{ n_ctx_min }}" value="{{ setup.n_ctx or '' }}" onchange="this.form.submit()">
+      <input type="number" name="n_ctx" min="{{ n_ctx_min }}" value="{{ setup.n_ctx or '' }}">
     </label>
     <p class="hint">How much text the model can keep in mind at once, counted in tokens (a token is about three quarters of a word). More needs more memory. It is never made smaller than what you set here.</p>
 
     <fieldset>
       <legend>How thorough</legend>
-      <label><input type="radio" name="quick" value="0" {% if not setup.quick %}checked{% endif %} onchange="this.form.submit()"> Full: tries more settings</label>
-      <label><input type="radio" name="quick" value="1" {% if setup.quick %}checked{% endif %} onchange="this.form.submit()"> Quick: tries fewer, so it may miss a faster one</label>
+      <label><input type="radio" name="quick" value="0" {% if not setup.quick %}checked{% endif %}> Full: tries more settings</label>
+      <label><input type="radio" name="quick" value="1" {% if setup.quick %}checked{% endif %}> Quick: tries fewer, so it may miss a faster one</label>
     </fieldset>
 
     {% macro gb(mb) %}{{ "%.1f" | format(mb / 1024) }} GB{% endmacro %}
+    <div id="memory-box" data-range="{% if slider %}{{ slider.min }} {{ slider.max }} {{ slider.total }}{% endif %}">
     {% if slider %}
     <details id="memory" {% if setup.vram_limit_mb or setup.vram_min_mb %}open{% endif %}>
       <summary>Graphics memory: <span id="memory-now">{% if setup.vram_min_mb %}{{ gb(slider.least) }} to {{ gb(slider.value) }}{% else %}up to {{ gb(slider.value) }}{% endif %}</span></summary>
       <label>Most the model may use
-        <input type="range" name="vram_limit_mb" id="vram-most" min="{{ slider.min }}" max="{{ slider.max }}" step="{{ slider.step }}" value="{{ slider.value }}" data-total="{{ slider.total }}" aria-describedby="vram-most-hint" oninput="showMemory()" onchange="checkMemory()">
+        <input type="range" name="vram_limit_mb" id="vram-most" min="{{ slider.min }}" max="{{ slider.max }}" step="{{ slider.step }}" value="{{ slider.value }}" data-total="{{ slider.total }}" aria-describedby="vram-most-hint" oninput="showMemory()">
         <output id="vram-most-text" for="vram-most">{{ gb(slider.value) }} of {{ gb(slider.total) }}, leaves {{ gb(slider.total - slider.value) }} for other programs</output>
       </label>
       <p class="hint" id="vram-most-hint">Graphics memory (VRAM) is the memory on your graphics card. Lower this if you use the computer for other things while the model runs: your desktop, browser and games need some too. Less for the model can make it slower.</p>
       {% if not improve %}
       <label>Least the model should use
-        <input type="range" name="vram_min_mb" id="vram-least" min="{{ slider.least_min }}" max="{{ slider.max }}" step="{{ slider.step }}" value="{{ slider.least }}" aria-describedby="vram-least-hint" oninput="showMemory()" onchange="checkMemory()">
+        <input type="range" name="vram_min_mb" id="vram-least" min="{{ slider.least_min }}" max="{{ slider.max }}" step="{{ slider.step }}" value="{{ slider.least }}" aria-describedby="vram-least-hint" oninput="showMemory()">
         <output id="vram-least-text" for="vram-least">{% if setup.vram_min_mb %}{{ gb(slider.least) }}{% else %}No minimum{% endif %}</output>
       </label>
       <p class="hint" id="vram-least-hint">Raise this to skip settings that leave much of the graphics memory unused. You rarely need it: the search looks for the fastest settings either way.</p>
       {% endif %}
     </details>
-    <script>
-      const memory = document.getElementById("memory");
-      // The other choices load the page again: keep the section open meanwhile.
-      if (sessionStorage.getItem("memory-open")) memory.open = true;
-      memory.addEventListener("toggle", () => sessionStorage.setItem("memory-open", memory.open ? "1" : ""));
-      let memoryTimer, memoryRequest;
-      function showMemory() {
-        // A check that is under way is about the old choice.
-        clearTimeout(memoryTimer);
-        if (memoryRequest) memoryRequest.abort();
-        const show = (id, text) => { document.getElementById(id).textContent = text; };
-        const gb = (mb) => (mb / 1024).toFixed(1) + " GB";
-        const most = document.getElementById("vram-most"), least = document.getElementById("vram-least");
-        if (least && Number(least.value) > Number(most.value)) least.value = most.value;
-        const top = Number(most.value), total = Number(most.dataset.total);
-        const minimum = least && least.value !== least.min ? gb(Number(least.value)) : null;
-        show("vram-most-text", gb(top) + " of " + gb(total) + ", leaves " + gb(total - top) + " for other programs");
-        if (least) show("vram-least-text", minimum || "No minimum");
-        show("memory-now", minimum ? minimum + " to " + gb(top) : "up to " + gb(top));
-        // What Start would send is still the old choice.
-        const start = document.getElementById("start-button");
-        if (start) start.disabled = true;
-      }
-      function checkMemory() {  // the arrow keys change it once per press
-        clearTimeout(memoryTimer);
-        memoryTimer = setTimeout(loadCheck, 400);
-      }
-      // Only what is below the form is replaced, so a slider someone already
-      // holds stays where it is and the page does not flash.
-      async function loadCheck() {
-        const form = document.getElementById("choice");
-        const url = "/start?" + new URLSearchParams(new FormData(form));
-        const request = memoryRequest = new AbortController();
-        try {
-          const response = await fetch(url, { signal: request.signal });
-          if (!response.ok) throw new Error(response.statusText);
-          const page = new DOMParser().parseFromString(await response.text(), "text/html");
-          if (request.signal.aborted) return;
-          document.getElementById("check").replaceWith(page.getElementById("check"));
-          history.replaceState(null, "", url);
-        } catch (e) {
-          if (!request.signal.aborted) form.submit();  // the page then shows what is wrong
-        }
-      }
-    </script>
     {% else %}
     {% if setup.vram_limit_mb %}<input type="hidden" name="vram_limit_mb" value="{{ setup.vram_limit_mb }}">{% endif %}
     {% if setup.vram_min_mb %}<input type="hidden" name="vram_min_mb" value="{{ setup.vram_min_mb }}">{% endif %}
     {% endif %}
+    </div>
 
     {% if improve %}
     <p class="hint">Cache quality and everything else stay as your entry has them. Only speed settings are changed.</p>
@@ -115,7 +72,7 @@
     <details {% if setup.cache_quality != "q8_0" %}open{% endif %}>
       <summary>Options</summary>
       <label>Cache quality
-        <select name="cache_quality" onchange="this.form.submit()">
+        <select name="cache_quality">
           <option value="q8_0" {% if setup.cache_quality == "q8_0" %}selected{% endif %}>q8_0 — balanced (recommended)</option>
           <option value="f16" {% if setup.cache_quality == "f16" %}selected{% endif %}>f16 — most precise, needs more memory</option>
           <option value="q4_0" {% if setup.cache_quality == "q4_0" %}selected{% endif %}>q4_0 — needs the least memory, less precise</option>
@@ -150,6 +107,65 @@
   {% endif %}
   </div>
   <script>
+    const form = document.getElementById("choice");
+    let timer, request;
+
+    // Every change is checked by loading this page with the new choice and
+    // taking over what differs. Reloading would flash, and would drop what
+    // someone is already moving or typing.
+    function checkAfter(ms) {
+      clearTimeout(timer);
+      if (request) request.abort();  // it is about the old choice, as is Start
+      const start = document.getElementById("start-button");
+      if (start) start.disabled = true;
+      timer = setTimeout(check, ms);
+    }
+    // While typing or dragging; "change" follows when that is done, but not
+    // when the old value is back.
+    form.addEventListener("input", () => checkAfter(800));
+    form.addEventListener("change", (e) => checkAfter(e.target.type === "range" ? 300 : 0));
+    form.addEventListener("submit", (e) => { e.preventDefault(); checkAfter(0); });
+
+    async function check() {
+      const url = "/start?" + new URLSearchParams(new FormData(form));
+      const mine = request = new AbortController();
+      try {
+        const response = await fetch(url, { signal: mine.signal });
+        if (!response.ok) throw new Error(response.statusText);
+        const page = new DOMParser().parseFromString(await response.text(), "text/html");
+        if (mine.signal.aborted) return;
+        const take = (id) => {
+          const fresh = page.getElementById(id);
+          document.getElementById(id).replaceWith(fresh);
+          return fresh;
+        };
+        // Another model has its own context size; another entry can use another card.
+        if (document.activeElement !== form.n_ctx) form.n_ctx.value = page.getElementById("choice").n_ctx.value;
+        const box = document.getElementById("memory-box");
+        if (box.dataset.range !== page.getElementById("memory-box").dataset.range) {
+          const open = box.querySelector("details[open]");
+          const details = take("memory-box").querySelector("details");
+          if (open && details) details.open = true;
+        }
+        take("check");
+        history.replaceState(null, "", url);
+      } catch (e) {
+        if (!mine.signal.aborted) form.submit();  // the page then shows what is wrong
+      }
+    }
+
+    function showMemory() {
+      const show = (id, text) => { document.getElementById(id).textContent = text; };
+      const gb = (mb) => (mb / 1024).toFixed(1) + " GB";
+      const most = document.getElementById("vram-most"), least = document.getElementById("vram-least");
+      if (least && Number(least.value) > Number(most.value)) least.value = most.value;
+      const top = Number(most.value), total = Number(most.dataset.total);
+      const minimum = least && least.value !== least.min ? gb(Number(least.value)) : null;
+      show("vram-most-text", gb(top) + " of " + gb(total) + ", leaves " + gb(total - top) + " for other programs");
+      if (least) show("vram-least-text", minimum || "No minimum");
+      show("memory-now", minimum ? minimum + " to " + gb(top) : "up to " + gb(top));
+    }
+
     async function startMeasuring() {
       const note = document.getElementById("start-note");
       const button = document.getElementById("start-button");
